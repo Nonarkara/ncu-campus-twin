@@ -54,3 +54,6 @@ export function parseVDLive(xml: string, vds = VDS): Flow[] {
     return [{ ...v, speed: vol ? Math.round(sv / vol) : null, vph: vol * 60, at }];
   });
 }
+
+/** Maximum source age for roadside detector and YouBike observations. */
+export const LOCAL_LIVE_MAX_AGE_MS = 30 * 60e3;
