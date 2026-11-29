@@ -6,7 +6,7 @@ import type { Meta } from './shared/today';
 import type { Live } from './shared/live';
 import { SLOW_KMH, DOCK_EN } from './shared/live';
 import type { CampusData } from './shared/campus';
-import type { Directory } from './FindLens';
+import type { Directory } from './shared/directory';
 import { NbsGallery, type NbsDataset } from './NbsInspector';
 
 import type { FeatureCollection, Polygon } from 'geojson';
