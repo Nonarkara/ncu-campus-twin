@@ -27,7 +27,8 @@ import {
 import timetable from '../data/timetable.json';
 import serviceCalendar from '../data/service-calendar.json';
 import { TwinLens, type Eco, type Ndvi, type Layer, type VegetationView } from './TwinLens';
-import { FindLens, type Directory } from './FindLens';
+import { FindLens } from './FindLens';
+import { isDirectory, type Directory } from './shared/directory';
 import type { Lens } from './CampusMap';
 import { MapBoundary } from './MapBoundary';
 import { DOCK_EN, SLOW_KMH, parseYouBike, type Live } from './shared/live';
@@ -860,6 +861,8 @@ export function App() {
   const [live, setLive] = useState<Live | null>(null);
   const [news, setNews] = useState<NewsPayload | null>(null);
   const [dir, setDir] = useState<Directory | null>(null);
+  const [dirStatus, setDirStatus] = useState<'loading' | 'error' | 'retrying'>('loading');
+  const [dirAttempt, setDirAttempt] = useState(0);
   const [layers, setLayers] = useState<Set<Layer>>(() => new Set<Layer>(['b3d', 'nbs', 'green', 'water', 'flow']));
   const toggleLayer = (k: Layer) => setLayers(prev => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
 
@@ -989,9 +992,19 @@ export function App() {
     }, j => { setToday(j); setTodayErr(false); }, () => setTodayErr(true));
     fetch('/data/campus.json').then(r => r.json() as Promise<CampusData>).then(setCampus).catch(() => {});
     fetch('/data/solar.json').then(r => r.json()).then(setSolar).catch(() => {});
-    fetch('/data/directory.json').then(r => r.json() as Promise<Directory>).then(setDir).catch(() => {});
     return stopToday;
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchFeed<unknown>('/data/directory.json', controller.signal, dirAttempt ? 'no-cache' : undefined)
+      .then(data => {
+        if (!isDirectory(data)) throw new Error('Invalid directory');
+        if (!controller.signal.aborted) setDir(data);
+      })
+      .catch(() => { if (!controller.signal.aborted) setDirStatus('error'); });
+    return () => controller.abort();
+  }, [dirAttempt]);
 
   // On phone the map sits under the panel: bring it into view so the action has visible feedback.
   // A tap on the phone map opens the inspector far up the panel: bring it into view so the tap visibly does something.
@@ -1218,7 +1231,14 @@ export function App() {
             l={l}
           />
         )}
-        {lens === 'find' && <FindLens dir={dir} onFocusBuilding={(id, trigger) => { focusBuilding(id); showMap(trigger); }} l={l} />}
+        {lens === 'find' && (
+          <FindLens
+            dir={dir} status={dirStatus}
+            onRetry={() => { setDirStatus('retrying'); setDirAttempt(n => n + 1); }}
+            onFocusBuilding={(id, trigger) => { focusBuilding(id); showMap(trigger); }}
+            l={l}
+          />
+        )}
         {lens === 'power' && (
           <PowerLens
             today={today}
