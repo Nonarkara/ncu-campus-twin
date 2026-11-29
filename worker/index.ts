@@ -1,8 +1,8 @@
 // Edge: static assets + /api/today. Fetches open feeds, wraps each in {source, tier, asOf}, runs the Today engine.
-import { buildToday, type Feed, type Forecast, type Air } from '../src/shared/today';
+import { buildToday, isRecent, PM25_MAX_AGE_MS, type Feed, type Forecast, type Air } from '../src/shared/today';
 import { stationFeed } from '../src/shared/station-aqi';
 import { readStationAqi, updateStationAqi } from './station-aqi';
-import { parseVDLive, type Live } from '../src/shared/live';
+import { LOCAL_LIVE_MAX_AGE_MS, parseVDLive, type Live } from '../src/shared/live';
 import {
   NEWS_FEEDS,
   mergeNewsCorpus,
@@ -48,9 +48,9 @@ async function air(): Promise<Feed<Air>> {
     const f = encodeURIComponent(`geo.distance(Locations/location,geography'POINT(${LON} ${LAT})') lt 0.03`);
     const e = encodeURIComponent("Datastreams($filter=name eq 'PM2.5';$expand=Observations($top=1;$orderby=phenomenonTime desc))");
     const j = await getJson(`https://sta.colife.org.tw/STA_AirQuality_EPAIoT/v1.0/Things?$filter=${f}&$expand=${e}&$top=100`, 1800);
-    const cutoff = Date.now() - 2 * 3600e3;
+    const now = Date.now();
     const obs = (j.value as any[]).flatMap(t => t.Datastreams ?? []).flatMap((d: any) => d.Observations ?? [])
-      .filter((o: any) => typeof o.result === 'number' && o.result > 0 && Date.parse(o.phenomenonTime) > cutoff);
+      .filter((o: any) => typeof o.result === 'number' && o.result > 0 && isRecent(o.phenomenonTime, now, PM25_MAX_AGE_MS));
     if (obs.length >= 3) {
       const latest = obs.map((o: any) => o.phenomenonTime).sort().at(-1);
       return { data: { pm25: median(obs.map((o: any) => o.result)), n: obs.length, observedAt: latest },
@@ -111,7 +111,6 @@ export default {
 const NEWS_SRC = 'Google News RSS (NCU + Taoyuan)';
 const NEWS_REFRESH_MS = 15 * 60e3;
 const NEWS_STALE_MS = 60 * 60e3;
-const ROAD_STALE_MS = 30 * 60e3;
 
 function decodeKV(raw: string | null): unknown {
   if (!raw) return null;
@@ -224,7 +223,7 @@ async function health(env: Env): Promise<Response> {
   const roadAll = roadSnapshot(roadRaw, nowMs);
   const roadAsOf = roadAll.map(f => f.at).sort().at(-1) ?? null;
   const roadAgeMin = roadAsOf ? Math.round((nowMs - Date.parse(roadAsOf)) / 60000) : null;
-  const roadFresh = elapsed(roadAsOf, nowMs) < ROAD_STALE_MS;
+  const roadFresh = elapsed(roadAsOf, nowMs) < LOCAL_LIVE_MAX_AGE_MS;
 
   const newsStore = newsSnapshot(newsRaw);
   const newsAsOf = newsStore?.updatedAt ?? null;
@@ -258,7 +257,7 @@ async function live(env: Env): Promise<Response> {
   const [road, aqi] = await Promise.all([env.LIVE.get('road', { cacheTtl: 60 }), readStationAqi(env.LIVE)]);
   const all = roadSnapshot(road, now);
   // After expiry, suppress stale speeds and retain the time of the last observation.
-  const data = all.filter(f => elapsed(f.at, now) < ROAD_STALE_MS);
+  const data = all.filter(f => elapsed(f.at, now) < LOCAL_LIVE_MAX_AGE_MS);
   const body: Pick<Live, 'road' | 'stationAqi'> = {
     stationAqi: stationFeed(aqi?.observation ?? null, now),
     road: { data, meta: { source: ROAD_SRC, tier: data.length ? 'live' : all.length ? 'stale' : 'unavailable', asOf: (data.length ? data : all).map(f => f.at).sort().at(-1) ?? null } },
@@ -272,7 +271,7 @@ async function today(url: URL, ctx: ExecutionContext): Promise<Response> {
     // 5-minute bucket in the key: a cached payload can never outlive its slot, whatever the cache does with max-age.
     // (Seen 2026-11-22: an edge served a 3.5 h old payload.) Bump v when the payload shape changes.
     const now = new Date();
-    const key = new Request(`${url.origin}/api/today?v=6&t=${Math.floor(now.getTime() / 300000)}`);
+    const key = new Request(`${url.origin}/api/today?v=7&t=${Math.floor(now.getTime() / 300000)}`);
     const hit = await cache.match(key);
     if (hit) return hit;
     const [fc, aq] = await Promise.all([forecast(now), air()]);

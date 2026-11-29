@@ -46,3 +46,9 @@ Today shows the Ministry of Environment's published hourly AQI for Zhongli's tra
 The five-minute Worker schedule checks whether a newly published hour is due, with a 15-minute publication allowance and failure retry interval. A station reading expires after 95 minutes. Health reports the observation time, most recent attempt, and most recent successful ingestion separately. The public monitoring JSON requires no project credential.
 
 [MOENV monitoring network](https://airtw.moenv.gov.tw/ENG/default.aspx) · [MOENV station catalogue](https://data.moenv.gov.tw/dataset/detail/AQX_P_07)
+
+## Today bulletin validity · 今日公告時效
+
+The app keeps a saved bulletin for reference when refresh fails. Its decisions expire after 15 minutes, or at the end of the forecast hour for a time-specific item. The archived forecast keeps its original publication context. Road, YouBike and station AQI keep independent source timestamps and expiry rules.
+
+Campus PM2.5 is a concentration, with its model or sensor source beside it. Use the official Zhongli station AQI row and the ministry's linked activity guidance for AQI interpretation.

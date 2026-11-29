@@ -2,7 +2,7 @@ import { AQI_MONITOR, stationFeed, ZHONGLI_STATION } from './shared/station-aqi'
 import type { CampusLayers } from './shared/campus-layers';
 import { initialAppearance, saveAppearance } from './shared/appearance';
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import type { Today, Meta } from './shared/today';
+import { currentBulletinItems, isRecent, PM25_MAX_AGE_MS, TODAY_MAX_AGE_MS, type Today, type Meta } from './shared/today';
 import { CHECK_OPERATOR, SERVICE_LABELS, routes, scheduledRows, serviceDay, taipei, upcoming } from './shared/transit';
 import {
   MICROGRID_LOI,
@@ -31,7 +31,7 @@ import { FindLens } from './FindLens';
 import { isDirectory, type Directory } from './shared/directory';
 import type { Lens } from './CampusMap';
 import { MapBoundary } from './MapBoundary';
-import { DOCK_EN, SLOW_KMH, parseYouBike, type Live } from './shared/live';
+import { DOCK_EN, LOCAL_LIVE_MAX_AGE_MS, SLOW_KMH, parseYouBike, type Live } from './shared/live';
 import type { NewsPayload } from './shared/news';
 import { HeadwayStrip, HourlyStrip, IslandChart, SolarSeasons, type SolarSeason, type MetricKey } from './Charts';
 import { NewsCorpusPanel, NewsTicker } from './NewsWire';
@@ -74,7 +74,6 @@ const T = {
   find: ['Find', '查詢'],
   power: ['Microgrid', '微電網'],
   move: ['Move', '交通'],
-  needs: ['need a decision today', '項需今日決策'],
   none: ['No exceptions in available feeds.', '現有資料未顯示異常。'],
   steady: ['Campus pulse', '校園即時脈動'],
   off: ['internal feeds not connected yet', '項校內系統尚未串接'],
@@ -82,7 +81,6 @@ const T = {
   owner: ['Owner', '負責'],
   rule: ['Rule', '規則'],
   loading: ['Loading open feeds…', '讀取開放資料中…'],
-  err: ['Feeds unreachable. Nothing shown is guessed.', '資料源無法連線，不顯示任何推估值。'],
 } as const;
 
 const tr = (k: keyof typeof T, l: L) => T[k][l === 'en' ? 0 : 1];
@@ -281,16 +279,25 @@ function TodayLens({
   l: L;
 }) {
   const [metric, setMetric] = useState<MetricKey>('ghi');
-  if (err && !t) return <p className="note">{tr('err', l)}</p>;
-  if (!t) return <p className="note">{tr('loading', l)}</p>;
-
-  // Live operational alerts from Freeway 1 & YouBike (only when live feeds report an actual threshold breach)
-  const liveItems = [...t.items];
+  const nowMs = Date.now();
+  const freshBulletin = !!t && isRecent(t.now, nowMs, TODAY_MAX_AGE_MS);
+  const freshForecast = freshBulletin && t.forecastMeta.tier === 'forecast' &&
+    isRecent(t.forecastMeta.asOf, nowMs, 3600e3);
+  const sameCampusDay = !!t && taipei(new Date(t.now)).date === taipei(new Date(nowMs)).date;
+  const liveItems = currentBulletinItems(t, nowMs);
+  const archivedItems = t?.items.filter(item => item && item.id !== 'pm25' && !liveItems.includes(item)) ?? [];
   const station = live?.stationAqi;
-  const aqiMeta = station && stationFeed(station.data, Date.now()).meta;
+  const aqiMeta = station && stationFeed(station.data, nowMs).meta;
   const aqiKm = (haversineMeters([121.1916, 24.9684], ZHONGLI_STATION) / 1000).toFixed(1);
-  const mainRoad = live?.road.data.filter(f => f.kind === 'main') ?? [];
-  const slowRoad = mainRoad.filter(f => f.speed !== null && f.speed < SLOW_KMH);
+  const currentRoad = live?.road.meta.tier === 'live'
+    ? live.road.data.filter(f => f.kind === 'main' && isRecent(f.at, nowMs, LOCAL_LIVE_MAX_AGE_MS))
+    : [];
+  const currentDocks = live?.docks.meta.tier === 'live'
+    ? live.docks.data.filter(d => isRecent(d.at, nowMs, LOCAL_LIVE_MAX_AGE_MS))
+    : [];
+  const roadAsOf = currentRoad.map(f => f.at).sort().at(-1) ?? null;
+  const docksAsOf = currentDocks.map(d => d.at).sort().at(-1) ?? null;
+  const slowRoad = currentRoad.filter(f => f.speed !== null && f.speed < SLOW_KMH);
   if (slowRoad.length > 0 && live) {
     liveItems.push({
       id: 'road-slow',
@@ -298,7 +305,7 @@ function TodayLens({
       owner: '總務處 General Affairs',
       by: null,
       rule: `House rule: N1 Zhongli IC < ${SLOW_KMH} km/h`,
-      meta: live.road.meta,
+      meta: { ...live.road.meta, asOf: slowRoad.map(f => f.at).sort().at(-1) ?? null },
       title: ['Freeway 1 slow at Zhongli exit', '國道 1 號中壢交流道壅塞'],
       detail: [
         slowRoad.map(f => `${f.dir === 'S' ? 'S' : 'N'} ${f.speed} km/h`).join(' · ') + ' — expect 9025A delays',
@@ -306,7 +313,7 @@ function TodayLens({
       ],
     });
   }
-  const emptyDocks = live?.docks.data.filter(d => d.bikes === 0 || d.free === 0) ?? [];
+  const emptyDocks = currentDocks.filter(d => d.bikes === 0 || d.free === 0);
   if (emptyDocks.length > 0 && live) {
     liveItems.push({
       id: 'youbike-balance',
@@ -314,7 +321,7 @@ function TodayLens({
       owner: 'YouBike / 總務處',
       by: null,
       rule: 'House rule: 0 bikes or 0 empty docks on campus',
-      meta: live.docks.meta,
+      meta: { ...live.docks.meta, asOf: emptyDocks.map(d => d.at).sort().at(-1) ?? null },
       title: ['YouBike dock needs rebalancing', '校內 YouBike 場站需調度'],
       detail: [
         emptyDocks.map(d => `${DOCK_EN[d.id] ?? d.en} ${d.bikes}/${d.capacity}`).join(' · '),
@@ -324,30 +331,36 @@ function TodayLens({
   }
 
   const act = liveItems.filter(i => i.level === 'act').length;
-  const pv250Today = todayPvKwh(MICROGRID_LOI.plannedPvKwp, t.hourly);
+  const pv250Today = todayPvKwh(MICROGRID_LOI.plannedPvKwp, t?.hourly ?? []);
   const anchorKeys = ['way/268824891', 'way/268841454', 'way/202690841', 'way/217833430', 'way/202805788', 'way/270806669'];
 
   return (
     <>
-      {!err && t.forecastMeta.tier === 'unavailable' && (
-        <p className="note" role="status">{l === 'en' ? 'Weather forecast unavailable.' : '天氣預報暫時無法取得。'}</p>
+      {!t && <p className="note" role="status">{err
+        ? (l === 'en' ? 'Today bulletin unavailable.' : '今日公告暫時無法取得。')
+        : (l === 'en' ? 'Loading Today bulletin…' : '正在讀取今日公告…')}</p>}
+      {t && freshBulletin && !freshForecast && liveItems.length > 0 && (
+        <p className="note" role="status">{l === 'en' ? 'Weather forecast incomplete.' : '天氣預報不完整。'}</p>
       )}
-      {err && (
+      {t && (err || !freshBulletin) && (
         <p className="note" role="status">
-          {l === 'en' ? 'Refresh failed. Showing the previous bulletin from' : '更新失敗。仍顯示上一份公告：'}{' '}
+          {err
+            ? (l === 'en' ? 'Refresh failed. Saved bulletin from' : '更新失敗。已存公告：')
+            : (l === 'en' ? 'Saved bulletin from' : '已存公告：')}{' '}
           <time dateTime={t.now}>{new Date(t.now).toLocaleString(l === 'en' ? 'en-GB' : 'zh-TW', {
             timeZone: 'Asia/Taipei', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
           })} TPE</time>
         </p>
       )}
-      <div className="hero">
-        <b className={act ? 'act' : ''}>{liveItems.length}</b>
+      {(t || liveItems.length > 0) && <div className="hero">
+        <b className={act ? 'act' : ''}>{liveItems.length || (freshForecast ? 0 : '—')}</b>
         <p>
           {liveItems.length
-            ? (l === 'en' ? (liveItems.length === 1 ? 'needs a decision today' : 'need a decision today') : tr('needs', l))
-            : tr('none', l)}
+            ? (l === 'en' ? (liveItems.length === 1 ? 'current decision' : 'current decisions') : '項目前需關注')
+            : freshForecast ? tr('none', l)
+              : (l === 'en' ? 'No current weather bulletin.' : '目前無有效的天氣公告。')}
         </p>
-      </div>
+      </div>}
 
       {liveItems.length > 0 && (
         <ul className="items">
@@ -364,10 +377,23 @@ function TodayLens({
         </ul>
       )}
 
-      {t.hourly.length > 0 && (
+      {archivedItems.length > 0 && (
+        <details className="off">
+          <summary>{l === 'en' ? 'Previous bulletin items ›' : '先前公告項目 ›'}</summary>
+          <ul>
+            {archivedItems.map(i => (
+              <li key={i.id}>{pick(i.title, l)}<small>{pick(i.detail, l)}</small></li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {t && t.hourly.length > 0 && (
         <div className="strip-box">
           <div className="strip-head">
-            <h2 className="h">{l === 'en' ? 'Next 24 h' : '未來 24 小時'}</h2>
+            <h2 className="h">{freshForecast
+              ? (l === 'en' ? 'Next 24 h' : '未來 24 小時')
+              : (l === 'en' ? 'Saved 24 h forecast' : '已存 24 小時預報')}</h2>
             <div className="seg" role="group" aria-label="Metric">
               {([
                 ['ghi', l === 'en' ? 'Solar' : '日照'],
@@ -383,9 +409,9 @@ function TodayLens({
           {pv250Today !== null && (
             <p className="meta">
               {l === 'en'
-                ? `250 kWp planned array: ~${pv250Today.toLocaleString()} kWh next 24 h · `
-                : `250 kWp 規劃案場未來 24 時預估 ~${pv250Today.toLocaleString()} kWh · `}
-              <MetaLine m={t.forecastMeta} l={l} />
+                ? `250 kWp planned array: ~${pv250Today.toLocaleString()} kWh in forecast window · `
+                : `250 kWp 規劃案場於預報時段推估 ~${pv250Today.toLocaleString()} kWh · `}
+              <MetaLine m={freshForecast ? t.forecastMeta : { ...t.forecastMeta, tier: 'stale' }} l={l} />
             </p>
           )}
         </div>
@@ -402,6 +428,10 @@ function TodayLens({
             <small>
               <a href={AQI_MONITOR} target="_blank" rel="noopener noreferrer">{l === 'en' ? 'MOENV' : '環境部'}</a>
               {' · '}{l === 'en' ? `${aqiKm} km from campus centre` : `距校園中心 ${aqiKm} 公里`}
+              {' · '}<a href={l === 'en'
+                ? 'https://airtw.moenv.gov.tw/ENG/Information/Standard/AirQualityIndicator.aspx'
+                : 'https://airtw.moenv.gov.tw/CHT/Information/Standard/AirQualityIndicator.aspx'}
+              target="_blank" rel="noopener noreferrer">{l === 'en' ? 'AQI guidance' : 'AQI 指引'}</a>
               {aqiMeta.asOf && <> · <time dateTime={aqiMeta.asOf}>
                 {new Date(aqiMeta.asOf).toLocaleString(l === 'en' ? 'en-GB' : 'zh-TW', {
                   timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -411,7 +441,12 @@ function TodayLens({
             </small>
           </li>
         )}
-        {t.steady.map(s => (
+        {t?.steady.filter(s => {
+          if (s.id === 'weather') return freshForecast;
+          if (s.id === 'air') return (s.meta.tier === 'live' || s.meta.tier === 'modeled') &&
+            isRecent(s.meta.asOf, nowMs, PM25_MAX_AGE_MS);
+          return freshBulletin && sameCampusDay;
+        }).map(s => (
           <li key={s.id}>
             <span>{pick(s.label, l)}</span> <b>{pick(s.value, l)}</b>
             <small><MetaLine m={s.meta} l={l} />
@@ -419,18 +454,18 @@ function TodayLens({
             </small>
           </li>
         ))}
-        {mainRoad.length > 0 && live && (
+        {currentRoad.length > 0 && live && (
           <li>
             <span>{l === 'en' ? 'Freeway 1 · Zhongli IC' : '國道 1 號・中壢交流道'}</span>
-            <b>{mainRoad.map(f => `${f.dir === 'S' ? (l === 'en' ? 'S ' : '南 ') : (l === 'en' ? 'N ' : '北 ')}${f.speed ?? '—'}`).join(' · ')} km/h</b>
-            <small><MetaLine m={live.road.meta} l={l} /></small>
+            <b>{currentRoad.map(f => `${f.dir === 'S' ? (l === 'en' ? 'S ' : '南 ') : (l === 'en' ? 'N ' : '北 ')}${f.speed ?? '—'}`).join(' · ')} km/h</b>
+            <small><MetaLine m={{ ...live.road.meta, asOf: roadAsOf }} l={l} /></small>
           </li>
         )}
-        {live && live.docks.data.length > 0 && (
+        {live && currentDocks.length > 0 && (
           <li>
             <span>{l === 'en' ? 'YouBike on campus' : '校內 YouBike'}</span>
-            <b>{live.docks.data.reduce((s, d) => s + d.bikes, 0)} / {live.docks.data.reduce((s, d) => s + d.capacity, 0)} {l === 'en' ? 'bikes' : '輛可借'}</b>
-            <small><MetaLine m={live.docks.meta} l={l} /></small>
+            <b>{currentDocks.reduce((s, d) => s + d.bikes, 0)} / {currentDocks.reduce((s, d) => s + d.capacity, 0)} {l === 'en' ? 'bikes' : '輛可借'}</b>
+            <small><MetaLine m={{ ...live.docks.meta, asOf: docksAsOf }} l={l} /></small>
           </li>
         )}
       </ul>
@@ -456,7 +491,7 @@ function TodayLens({
 
       <NewsCorpusPanel news={news} l={l} />
 
-      <details className="off">
+      {t && <details className="off">
         <summary>{t.slots.length} {tr('off', l)} ›</summary>
         <ul>
           {t.slots.map(s => (
@@ -466,7 +501,7 @@ function TodayLens({
             </li>
           ))}
         </ul>
-      </details>
+      </details>}
     </>
   );
 }
@@ -884,7 +919,7 @@ export function App() {
       const now = Date.now();
       const data = parseYouBike(rows).filter(d => {
         const elapsed = now - Date.parse(d.at);
-        return elapsed >= 0 && elapsed < 30 * 60e3;
+        return elapsed >= 0 && elapsed < LOCAL_LIVE_MAX_AGE_MS;
       });
       return data.length
         ? { data, meta: { ...emptyDocks.meta, tier: 'live' as const, asOf: data.map(d => d.at).sort().at(-1) ?? null } }
@@ -987,7 +1022,8 @@ export function App() {
   useEffect(() => {
     const stopToday = pollFeed(async signal => {
       const j = await fetchFeed<Today>('/api/today', signal, 'no-cache');
-      if (!j?.now || !j.forecastMeta || !Array.isArray(j.items) || !Array.isArray(j.steady)) throw new Error('Invalid Today bulletin');
+      if (typeof j?.now !== 'string' || !Number.isFinite(Date.parse(j.now)) ||
+        !j.forecastMeta || !Array.isArray(j.items) || !Array.isArray(j.steady)) throw new Error('Invalid Today bulletin');
       return { ...j, hourly: j.hourly ?? [], slots: j.slots ?? [] };
     }, j => { setToday(j); setTodayErr(false); }, () => setTodayErr(true));
     fetch('/data/campus.json').then(r => r.json() as Promise<CampusData>).then(setCampus).catch(() => {});
