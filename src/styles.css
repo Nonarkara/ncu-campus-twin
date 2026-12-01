@@ -180,6 +180,8 @@ button { cursor: pointer; }
 .ctrl-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: var(--t-micro); }
 .ctrl-row label { color: var(--dim); }
 .ctrl-row label b { color: var(--ink); font-weight: 600; }
+.power-basis .nb, .power-array .seg button { white-space: normal; }
+.power-array .seg { flex-wrap: wrap; min-width: 0; }
 .slider { width: 100%; margin: 6px 0 8px; accent-color: var(--amber); cursor: pointer; height: 18px; }
 
 .h { font-size: var(--t-micro); color: var(--tyrian-accent); font-weight: 600; letter-spacing: .09em; text-transform: uppercase; padding: 14px 0 4px; }

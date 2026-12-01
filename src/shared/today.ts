@@ -8,8 +8,9 @@ export interface Meta { source: string; tier: Tier; asOf: string | null }
 export interface Feed<T> { data: T | null; meta: Meta }
 
 export interface Forecast {
+  // Temperature is instantaneous. Open-Meteo timestamps interval values at the end of the preceding hour.
   time: string[]; precip: (number | null)[]; prob: (number | null)[]; temp: (number | null)[]; gust: (number | null)[]; uv: (number | null)[];
-  ghi?: (number | null)[]; // shortwave_radiation W/m², optional for backwards compatibility
+  ghi?: (number | null)[]; // shortwave_radiation W/m²
 }
 export interface HourlyPoint {
   time: string; hm: string; temp: number; precip: number; prob: number; gust: number; uv: number; ghi: number | null;
@@ -44,6 +45,16 @@ export function isRecent(asOf: string | null, nowMs: number, limit: number): boo
   return age >= 0 && age < limit;
 }
 
+export function hasCurrentForecast(bulletin: Today | null, nowMs: number): boolean {
+  return !!bulletin && isRecent(bulletin.now, nowMs, TODAY_MAX_AGE_MS) &&
+    bulletin.forecastMeta.tier === 'forecast' && nowMs >= Date.parse(bulletin.forecastMeta.asOf ?? '') &&
+    nowMs < forecastExpiry(bulletin);
+}
+
+export function forecastExpiry(bulletin: Today): number {
+  return Math.min(Date.parse(bulletin.now) + TODAY_MAX_AGE_MS, Date.parse(bulletin.forecastMeta.asOf ?? '') + 3600e3);
+}
+
 function isCurrentForecast(meta: Meta, nowMs: number): boolean {
   return meta.tier === 'forecast' && isRecent(meta.asOf, nowMs, FORECAST_MAX_AGE_MS);
 }
@@ -58,6 +69,14 @@ const forecastHourEnd = (time: string) => new Date(Date.parse(`${time}:00+08:00`
 
 const fmtH = (iso: string) => iso.slice(11, 16);
 const isReading = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+
+export function hasHourlyPoints(points: unknown): points is HourlyPoint[] {
+  return Array.isArray(points) && points.every(point =>
+    typeof point?.time === 'string' && typeof point.hm === 'string' &&
+    [point.temp, point.precip, point.prob, point.gust, point.uv].every(isReading) &&
+    (point.ghi === null || (isReading(point.ghi) && point.ghi >= 0))
+  );
+}
 
 export function buildToday(now: Date, fc: Feed<Forecast>, air: Feed<Air>): Today {
   const clock = taipei(now);
@@ -75,9 +94,12 @@ export function buildToday(now: Date, fc: Feed<Forecast>, air: Feed<Air>): Today
     const outdoorEnd = new Date(start + 12 * 3600e3).toISOString().slice(0, 16);
     const byTime = new Map(f.time.map((t, i) => [t, i]));
     const points = Array.from({ length: 24 }, (_, offset) => {
-      const time = new Date(start + offset * 3600e3).toISOString().slice(0, 16);
+      const slot = start + offset * 3600e3;
+      const time = new Date(slot).toISOString().slice(0, 16);
+      const end = new Date(slot + 3600e3).toISOString().slice(0, 16);
       const i = byTime.get(time) ?? -1;
-      return { time, hm: fmtH(time), temp: f.temp[i], precip: f.precip[i], prob: f.prob[i], gust: f.gust[i], uv: f.uv[i], ghi: f.ghi?.[i] };
+      const e = byTime.get(end) ?? -1;
+      return { time, hm: fmtH(time), temp: f.temp[i], precip: f.precip[e], prob: f.prob[e], gust: f.gust[e], uv: f.uv[e], ghi: f.ghi?.[e] };
     });
     for (const { time, hm, temp, precip, prob, gust, uv, ghi } of points) {
       if (!isReading(temp) || !isReading(precip) || !isReading(prob) || !isReading(gust) || !isReading(uv)) continue;

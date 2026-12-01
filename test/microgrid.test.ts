@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { hourlyPvKw, todayPvKwh, simulateIslanding, annualCo2Tonnes, MICROGRID_LOI } from '../src/shared/microgrid';
+import { hourlyPvKw, todayPvKwh, islandForecastWindow, simulateIslanding, annualCo2Tonnes, MICROGRID_LOI } from '../src/shared/microgrid';
 import { CAMPUS_ANCHORS, SUBSTATION_ID, haversineMeters, polygonCentroid, nearestOnCampusStop, minutesUntil, type CampusData } from '../src/shared/campus';
-import type { HourlyPoint } from '../src/shared/today';
+import type { HourlyPoint, Today } from '../src/shared/today';
 
 const makeHourly = (ghi: number | null, n = 12): HourlyPoint[] =>
   Array.from({ length: n }, (_, i) => ({
@@ -53,6 +53,39 @@ describe('microgrid islanding physics', () => {
 
   it('annual CO2e uses Taiwan MOEA 0.474 kg/kWh factor', () => {
     expect(annualCo2Tonnes(1_000_000)).toBeCloseTo(MICROGRID_LOI.co2KgPerKwh * 1000, 1);
+  });
+});
+
+describe('Microgrid forecast window', () => {
+  const time = new Date('2026-11-23T23:56:00+08:00');
+  const hour = Date.parse('2026-11-23T23:00:00+08:00');
+  const hourly = makeHourly(0, 8).map((point, i) => {
+    const local = new Date(hour + (8 + i) * 3600e3).toISOString().slice(0, 16);
+    return { ...point, time: local, hm: local.slice(11) };
+  });
+  const bulletin: Today = {
+    now: time.toISOString(), hourly, items: [], slots: [], steady: [],
+    forecastMeta: { tier: 'forecast', source: 'fixture', asOf: new Date(hour).toISOString() },
+  };
+
+  it('accepts a complete eight-hour window across Taiwan midnight, including forecast zero sun', () => {
+    expect(islandForecastWindow(bulletin, time.getTime(), 8)).toEqual(hourly);
+    expect(hourly[1].time).toBe('2026-11-24T00:00');
+  });
+
+  it('withholds the previous hour, stale and future bulletins', () => {
+    expect(islandForecastWindow(bulletin, hour + 3600e3, 8)).toEqual([]);
+    expect(islandForecastWindow(bulletin, time.getTime() - 1, 8)).toEqual([]);
+    const expired = { ...bulletin, now: new Date(time.getTime() - 15 * 60e3).toISOString() };
+    expect(islandForecastWindow(expired, time.getTime(), 8)).toEqual([]);
+  });
+
+  it('rejects missing, nonfinite and negative GHI and noncontiguous hours', () => {
+    for (const ghi of [null, Infinity, -1]) {
+      expect(islandForecastWindow({ ...bulletin, hourly: [{ ...hourly[0], ghi }, ...hourly.slice(1)] }, time.getTime(), 8)).toEqual([]);
+    }
+    expect(islandForecastWindow({ ...bulletin, hourly: hourly.slice(0, 7) }, time.getTime(), 8)).toEqual([]);
+    expect(islandForecastWindow({ ...bulletin, hourly: [hourly[1], ...hourly.slice(1)] }, time.getTime(), 8)).toEqual([]);
   });
 });
 
