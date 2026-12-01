@@ -10,6 +10,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "test": "vitest run",
+    "test:browser": "playwright test",
     "worker:dev": "wrangler dev --var DEV:1",
     "deploy": "npm test && npm run build && wrangler deploy --var BUILD:$(git rev-parse HEAD)",
     "solar-season": "node pipeline/solar-season.mjs"
@@ -21,6 +22,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261121.1",
+    "@playwright/test": "1.64.1",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

@@ -54,3 +54,9 @@ The app keeps a saved bulletin for reference when refresh fails. Its decisions e
 Campus PM2.5 is a concentration, with its model or sensor source beside it. Use the official Zhongli station AQI row and the ministry's linked activity guidance for AQI interpretation.
 
 The browser refreshes Today every five minutes while the page is visible. The Worker caches each five-minute result internally and sends public Today responses with `Cache-Control: no-store`. Microgrid uses an eight-hour window starting at the current Taiwan forecast hour. If a solar value is missing or the bulletin expires, the chart shows a battery-only scenario and omits forecast PV assistance. Starting charge and load are scenario assumptions. Irradiance, rain, gust and UV values are plotted at the start of the interval they describe. Open-Meteo timestamps those intervals at their end.
+
+## Operational health · 營運狀態
+
+`/api/health` is healthy when the three scheduled feeds are current: official Zhongli AQI, Freeway 1 detector readings, and news. The road observation timestamp and the Edge fetch's last failure time are independent. A local relay can keep the observation current during an Edge failure. Today and the browser's YouBike request report their own availability in the console.
+
+The archived Civil IoT sensor data remains under `var/civiliot/` where available. The catalogue still lists the sensor service, while the exact observations query tested on 2026-12-01 returned HTTP 500. The app keeps its existing time-limited lookup and labels Open-Meteo CAMS as modeled when it supplies the campus PM2.5 row. [Civil IoT catalogue](https://scidm.nchc.org.tw/zh_TW/dataset/moenviot)

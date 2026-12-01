@@ -1,3 +1,5 @@
+import { useSnapshot } from './useSnapshot';
+import { isSurroundingsSnapshot } from './shared/snapshots';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Layer, Ndvi, VegetationView } from './TwinLens';
 import { makeWalkers, walkerFeatures, type CampusLayers, type ParkingKind } from './shared/campus-layers';
@@ -122,6 +124,9 @@ export function CampusMap({
   const map = useRef<MLMap | null>(null);
   const initialAppearance = useRef(appearance);
   const [ready, setReady] = useState(false);
+  const [startupSlow, setStartupSlow] = useState(false);
+  const [mapAttempt, setMapAttempt] = useState(0);
+  const surroundings = useSnapshot('/data/surroundings.json', isSurroundingsSnapshot);
   const [photo, setPhoto] = useState(false);
   const [showLabels, setShowLabels] = useState(true);
   const [hoverText, setHoverText] = useState<string | null>(null);
@@ -156,7 +161,10 @@ export function CampusMap({
     m.touchZoomRotate.disableRotation();
     map.current = m;
 
+    const startupDeadline = setTimeout(() => setStartupSlow(true), 12000);
     m.on('load', () => {
+      clearTimeout(startupDeadline);
+      setStartupSlow(false);
       m.addSource('ctx', { type: 'geojson', data: EMPTY_FC });
       m.addSource('sur-bld', { type: 'geojson', data: EMPTY_FC });
       m.addSource('sur-roads', { type: 'geojson', data: EMPTY_FC });
@@ -372,17 +380,6 @@ export function CampusMap({
         },
       });
 
-      // Load wider Zhongli / Freeway 1 surroundings asynchronously (non-blocking)
-      fetch('/data/surroundings.json')
-        .then(r => r.json())
-        .then((sur: any) => {
-          (m.getSource('sur-bld') as GeoJSONSource | undefined)?.setData(sur.buildings ?? EMPTY_FC);
-          (m.getSource('sur-roads') as GeoJSONSource | undefined)?.setData(sur.roads ?? EMPTY_FC);
-          (m.getSource('sur-waters') as GeoJSONSource | undefined)?.setData(sur.waters ?? EMPTY_FC);
-          (m.getSource('bld-labels') as GeoJSONSource | undefined)?.setData(sur.labels ?? EMPTY_FC);
-        })
-        .catch(() => {});
-
       for (const id of ['docks', 'vd', 'bio']) {
         m.on('mousemove', id, (e: any) => { const f = e.features?.[0]; if (f) setHoverText(JSON.stringify({ kind: id, p: f.properties })); });
         m.on('mouseleave', id, () => setHoverText(null));
@@ -446,8 +443,21 @@ export function CampusMap({
       setReady(true);
     });
 
-    return () => m.remove();
-  }, []);
+    return () => {
+      clearTimeout(startupDeadline);
+      m.remove();
+    };
+  }, [mapAttempt]);
+
+  useEffect(() => {
+    const m = map.current;
+    const data = surroundings.data;
+    if (!m || !ready || !data) return;
+    m.getSource<GeoJSONSource>('sur-bld')?.setData(data.buildings);
+    m.getSource<GeoJSONSource>('sur-roads')?.setData(data.roads);
+    m.getSource<GeoJSONSource>('sur-waters')?.setData(data.waters);
+    m.getSource<GeoJSONSource>('bld-labels')?.setData(data.labels);
+  }, [ready, surroundings.data]);
 
   // Load campus GeoJSON into MapLibre sources once fetched
   useEffect(() => {
@@ -760,6 +770,18 @@ export function CampusMap({
       </div>
       <div className="map-surface" ref={el} />
       <div className="legend">{legend}
+        {startupSlow && <div className="feed-notice">
+          <span role="status">{l === 'en' ? 'Map is taking longer to load.' : '地圖載入時間較長。'}</span>
+          <button onClick={() => {
+            setReady(false);
+            setStartupSlow(false);
+            setMapAttempt(n => n + 1);
+          }}>{l === 'en' ? 'Retry map' : '重試地圖'}</button>
+        </div>}
+        {ready && surroundings.error && <div className="feed-notice">
+          <span role="status">{l === 'en' ? 'Surrounding map records unavailable.' : '周邊圖資暫時無法載入。'}</span>
+          <button onClick={surroundings.retry}>{l === 'en' ? 'Retry' : '重試'}</button>
+        </div>}
         {lens === 'twin' && twin.layers.has('parking') && (
           <span className="layer-key">{l === 'en' ? 'OSM parking · P car · M motorcycle · B bicycle' : 'OSM 停車 · P 汽車 · M 機車 · B 自行車'}
             {twin.campusLayers && ` · ${twin.campusLayers.meta.asOf}`}</span>

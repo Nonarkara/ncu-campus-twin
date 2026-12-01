@@ -1,3 +1,4 @@
+import { VDS } from '../src/shared/live';
 import { afterEach, expect, it, vi } from 'vitest';
 import sample from './fixtures/moenv-zhongli.json';
 import worker from '../worker/index';
@@ -65,7 +66,7 @@ it('keeps road readable when the station snapshot is corrupt', async () => {
   const { data, kv } = store();
   const at = new Date(Date.now() - 60_000).toISOString();
   data.set(STATION_AQI_KEY, '{invalid');
-  data.set('road', JSON.stringify([{ at, id: 'fixture' }]));
+  data.set('road', JSON.stringify([{ at, id: VDS[0].id, speed: 90, vph: 1500 }]));
   const env = { LIVE: kv } as Parameters<typeof worker.fetch>[1];
   const result = await worker.fetch(new Request('https://ncu.example/api/live'), env, ctx);
   await expect(result.json()).resolves.toMatchObject({
