@@ -21,20 +21,33 @@ describe('Today engine', () => {
   });
 
   it('heavy rain at the CWA threshold becomes an act item', () => {
-    const f = fc(); f.data!.precip[12] = RULES.heavyRainHour.mm; // 12:00
+    const f = fc(); f.data!.precip[13] = RULES.heavyRainHour.mm; // 12:00
     const t = buildToday(MON_0900_TPE, f, air(10));
     expect(t.items[0]).toMatchObject({ id: 'rain-heavy', level: 'act', by: '12:00' });
   });
 
+  it('assigns interval-end irradiation, rain and gusts to the hour when they start', () => {
+    const f = fc();
+    f.data!.ghi = f.data!.time.map((_, i) => i * 10);
+    f.data!.precip[9] = 45;
+    f.data!.precip[10] = 2;
+    f.data!.gust[10] = 10;
+    f.data!.temp[9] = 30;
+    const bulletin = buildToday(MON_0900_TPE, f, air(10));
+    expect(bulletin.hourly[0]).toMatchObject({ hm: '09:00', ghi: 100, precip: 2, gust: 10, temp: 30 });
+    expect(bulletin.hourly[23]).toMatchObject({ hm: '08:00', ghi: 330 });
+    expect(bulletin.items).toEqual([]);
+  });
+
   it('detects an intense hour in the second half of the forecast across midnight', () => {
-    const f = fc(); f.data!.precip[25] = RULES.heavyRainHour.mm;
+    const f = fc(); f.data!.precip[26] = RULES.heavyRainHour.mm;
     expect(buildToday(MON_0900_TPE, f, air(10)).items).toContainEqual(expect.objectContaining({
       id: 'rain-heavy', by: '01:00', rule: RULES.heavyRainHour.src,
     }));
   });
 
   it('applies the 24-hour rain rule without an hourly deadline when both thresholds are crossed', () => {
-    const f = fc(); f.data!.precip.fill(4, 9, 29); f.data!.precip[9] = RULES.heavyRainHour.mm;
+    const f = fc(); f.data!.precip.fill(4, 10, 30); f.data!.precip[10] = RULES.heavyRainHour.mm;
     const bulletin = buildToday(MON_0900_TPE, f, air(10));
     expect(bulletin.items).toContainEqual(expect.objectContaining({
       id: 'rain-heavy', rule: RULES.heavyRainDay.src, by: null, validUntil: undefined,
@@ -42,7 +55,7 @@ describe('Today engine', () => {
   });
 
   it('omits an incomplete chart and total while retaining a known rain alert', () => {
-    const f = fc(); f.data!.precip[9] = null; f.data!.temp[25] = null; f.data!.precip[25] = 40;
+    const f = fc(); f.data!.precip[10] = null; f.data!.temp[25] = null; f.data!.precip[26] = 40;
     const t = buildToday(MON_0900_TPE, f, air(10));
     expect(t.hourly).toEqual([]);
     expect(t.forecastMeta).toMatchObject({ tier: 'unavailable', asOf: null });
@@ -73,7 +86,7 @@ describe('Today engine', () => {
   });
 
   it('expires a retained bulletin while a new same-source bulletin can still have decisions', () => {
-    const forecast = fc(); forecast.data!.gust[12] = 24;
+    const forecast = fc(); forecast.data!.gust[13] = 24;
     const now = MON_0900_TPE.getTime();
     const bulletin = buildToday(MON_0900_TPE, forecast, air(10));
     expect(currentBulletinItems(bulletin, now + TODAY_MAX_AGE_MS - 1).map(i => i.id)).toEqual(['gust']);
@@ -85,8 +98,8 @@ describe('Today engine', () => {
 
   it('uses absolute Taiwan time for event expiry across midnight', () => {
     const forecast = fc();
-    forecast.data!.gust[23] = 24;
-    forecast.data!.uv[25] = 9;
+    forecast.data!.gust[24] = 24;
+    forecast.data!.uv[26] = 9;
     forecast.meta.asOf = '2026-11-23T23:00:00+08:00';
     const before = new Date('2026-11-23T23:56:00+08:00');
     const after = new Date('2026-11-24T00:01:00+08:00');
@@ -97,7 +110,7 @@ describe('Today engine', () => {
   });
 
   it('rejects invalid, unavailable or expired forecast timestamps and legacy AQI actions', () => {
-    const forecast = fc(); forecast.data!.gust[12] = 24;
+    const forecast = fc(); forecast.data!.gust[13] = 24;
     const bulletin = buildToday(MON_0900_TPE, forecast, air(10));
     const item = bulletin.items[0];
     for (const meta of [

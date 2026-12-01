@@ -269,15 +269,15 @@ async function today(url: URL, ctx: ExecutionContext): Promise<Response> {
   {
     const cache = (caches as unknown as { default: Cache }).default;
     // 5-minute bucket in the key: a cached payload can never outlive its slot, whatever the cache does with max-age.
-    // (Seen 2026-11-22: an edge served a 3.5 h old payload.) Bump v when the payload shape changes.
+    // Each five-minute slot has a private cache key independent of the public URL.
     const now = new Date();
-    const key = new Request(`${url.origin}/api/today?v=7&t=${Math.floor(now.getTime() / 300000)}`);
-    const hit = await cache.match(key);
-    if (hit) return hit;
+    const key = new Request(`${url.origin}/__cache/today/v8/${Math.floor(now.getTime() / 300000)}`);
+    const cached = await cache.match(key);
+    const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+    if (cached?.body) return new Response(cached.body, { headers });
     const [fc, aq] = await Promise.all([forecast(now), air()]);
-    const body = JSON.stringify(buildToday(now, fc, aq));
-    const res = new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300' } });
-    ctx.waitUntil(cache.put(key, res.clone()));
-    return res;
+    const snapshot = JSON.stringify(buildToday(now, fc, aq));
+    ctx.waitUntil(cache.put(key, new Response(snapshot, { headers: { ...headers, 'cache-control': 'public, max-age=300' } })));
+    return new Response(snapshot, { headers });
   }
 }

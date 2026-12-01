@@ -52,3 +52,5 @@ The five-minute Worker schedule checks whether a newly published hour is due, wi
 The app keeps a saved bulletin for reference when refresh fails. Its decisions expire after 15 minutes, or at the end of the forecast hour for a time-specific item. The archived forecast keeps its original publication context. Road, YouBike and station AQI keep independent source timestamps and expiry rules.
 
 Campus PM2.5 is a concentration, with its model or sensor source beside it. Use the official Zhongli station AQI row and the ministry's linked activity guidance for AQI interpretation.
+
+The browser refreshes Today every five minutes while the page is visible. The Worker caches each five-minute result internally and sends public Today responses with `Cache-Control: no-store`. Microgrid uses an eight-hour window starting at the current Taiwan forecast hour. If a solar value is missing or the bulletin expires, the chart shows a battery-only scenario and omits forecast PV assistance. Starting charge and load are scenario assumptions. Irradiance, rain, gust and UV values are plotted at the start of the interval they describe. Open-Meteo timestamps those intervals at their end.

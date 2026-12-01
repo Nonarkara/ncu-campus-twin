@@ -2,10 +2,11 @@ import { AQI_MONITOR, stationFeed, ZHONGLI_STATION } from './shared/station-aqi'
 import type { CampusLayers } from './shared/campus-layers';
 import { initialAppearance, saveAppearance } from './shared/appearance';
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { currentBulletinItems, isRecent, PM25_MAX_AGE_MS, TODAY_MAX_AGE_MS, type Today, type Meta } from './shared/today';
+import { currentBulletinItems, forecastExpiry, hasCurrentForecast, hasHourlyPoints, isRecent, PM25_MAX_AGE_MS, TODAY_MAX_AGE_MS, type Today, type Meta } from './shared/today';
 import { CHECK_OPERATOR, SERVICE_LABELS, routes, scheduledRows, serviceDay, taipei, upcoming } from './shared/transit';
 import {
   MICROGRID_LOI,
+  islandForecastWindow,
   annualCo2Tonnes,
   simulateIslanding,
   todayPvKwh,
@@ -281,8 +282,7 @@ function TodayLens({
   const [metric, setMetric] = useState<MetricKey>('ghi');
   const nowMs = Date.now();
   const freshBulletin = !!t && isRecent(t.now, nowMs, TODAY_MAX_AGE_MS);
-  const freshForecast = freshBulletin && t.forecastMeta.tier === 'forecast' &&
-    isRecent(t.forecastMeta.asOf, nowMs, 3600e3);
+  const freshForecast = hasCurrentForecast(t, nowMs);
   const sameCampusDay = !!t && taipei(new Date(t.now)).date === taipei(new Date(nowMs)).date;
   const liveItems = currentBulletinItems(t, nowMs);
   const archivedItems = t?.items.filter(item => item && item.id !== 'pm25' && !liveItems.includes(item)) ?? [];
@@ -545,11 +545,16 @@ function PowerLens({
   const selectedKwhYr = selectedB.reduce((s, b) => s + b.kwh_yr, 0);
 
   const activeKwp = useSelected && selectedKwp > 0 ? selectedKwp : MICROGRID_LOI.plannedPvKwp;
+  const horizonHours = 8;
+  const initialSocPct = 100;
+  const hourly = islandForecastWindow(today, Date.now(), horizonHours);
+  const forecast = hourly[0];
   const sim = simulateIslanding({
     installedKwp: activeKwp,
     criticalLoadKw: loadKw,
-    hourly: today?.hourly ?? [],
-    horizonHours: 8,
+    hourly,
+    initialSocPct,
+    horizonHours,
   });
 
   const named: SolarB[] = allB.filter(b => b.name).slice(0, 10);
@@ -573,6 +578,15 @@ function PowerLens({
         </p>
       </div>
 
+      <p className="meta power-basis">
+        {forecast && today ? <>
+          {l === 'en' ? 'Forecast-assisted scenario' : '預報輔助情境'} · <MetaLine m={today.forecastMeta} l={l} /> ·{' '}
+          <time dateTime={`${forecast.time}:00+08:00`}>{forecast.time.replace('T', ' ')} TPE</time>
+        </> : (l === 'en'
+          ? 'Battery-only scenario · current solar forecast unavailable'
+          : '純電池情境・目前無有效日照預報')}
+        {' · '}{l === 'en' ? `${initialSocPct}% starting charge · ${loadKw} kW load` : `起始電量 ${initialSocPct}%・負載 ${loadKw} kW`}
+      </p>
       <IslandChart sim={sim} l={l} />
 
       <div className="ctrl-block">
@@ -592,7 +606,7 @@ function PowerLens({
           onChange={e => setLoadKw(Number(e.target.value))}
           className="slider"
         />
-        <div className="ctrl-row">
+        <div className="ctrl-row power-array">
           <div className="seg" role="group" aria-label={l === 'en' ? 'PV array source' : '光電陣列來源'}>
             <button aria-pressed={!useSelected} onClick={() => setUseSelected(false)}>
               {l === 'en' ? 'LOI 250 kWp' : '規劃 250 kWp'}
@@ -611,9 +625,8 @@ function PowerLens({
           </div>
         </div>
         <p className="meta">
-          {l === 'en'
-            ? `PV assist next 4 h: ${sim.pvAssistKwh4h} kWh · Peak battery draw: ${sim.peakNetDrawKw} / 1,000 kW`
-            : `未來 4 時光電輔助 ${sim.pvAssistKwh4h} kWh · 電池尖峰放電 ${sim.peakNetDrawKw} / 1,000 kW`}
+          {forecast && (l === 'en' ? `PV assist, first 4 h: ${sim.pvAssistKwh4h} kWh · ` : `首 4 小時光電輔助 ${sim.pvAssistKwh4h} kWh・`)}
+          {l === 'en' ? `Peak battery draw: ${sim.peakNetDrawKw} / 1,000 kW` : `電池尖峰放電 ${sim.peakNetDrawKw} / 1,000 kW`}
         </p>
       </div>
 
@@ -984,6 +997,14 @@ export function App() {
     return () => clearInterval(id);
   }, []);
 
+  useEffect(() => {
+    if (!today) return;
+    const remaining = forecastExpiry(today) - Date.now();
+    if (!(remaining > 0 && remaining <= TODAY_MAX_AGE_MS)) return;
+    const id = setTimeout(() => setClock(taipei(new Date())), remaining);
+    return () => clearTimeout(id);
+  }, [today]);
+
   // Numeric lens shortcuts are scoped to the tablist, with Alt as the global modifier.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1024,7 +1045,9 @@ export function App() {
       const j = await fetchFeed<Today>('/api/today', signal, 'no-cache');
       if (typeof j?.now !== 'string' || !Number.isFinite(Date.parse(j.now)) ||
         !j.forecastMeta || !Array.isArray(j.items) || !Array.isArray(j.steady)) throw new Error('Invalid Today bulletin');
-      return { ...j, hourly: j.hourly ?? [], slots: j.slots ?? [] };
+      const hourly = hasHourlyPoints(j.hourly) ? j.hourly : [];
+      const forecastMeta = hourly.length ? j.forecastMeta : { ...j.forecastMeta, tier: 'unavailable' as const };
+      return { ...j, forecastMeta, hourly, slots: Array.isArray(j.slots) ? j.slots : [] };
     }, j => { setToday(j); setTodayErr(false); }, () => setTodayErr(true));
     fetch('/data/campus.json').then(r => r.json() as Promise<CampusData>).then(setCampus).catch(() => {});
     fetch('/data/solar.json').then(r => r.json()).then(setSolar).catch(() => {});

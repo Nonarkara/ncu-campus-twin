@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import worker from '../worker/index';
 import type { Today } from '../src/shared/today';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 it('serves schedules when upstream weather and air responses are malformed', async () => {
   vi.stubGlobal('caches', { default: { match: vi.fn(), put: vi.fn() } });
@@ -98,4 +98,39 @@ it('keeps corrupt KV and future detector timestamps out of live readings', async
       status: 'degraded', loops: { road: { asOf }, news: { tier: 'unavailable', asOf: null } },
     });
   }
+});
+
+
+it('keeps the internal cache and browser cache policies distinct across a bucket rollover', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T08:19:59Z'));
+  const stored = new Map<string, Response>();
+  const cache = {
+    match: vi.fn(async (key: Request) => {
+      const hit = stored.get(key.url)?.clone();
+      hit?.headers.set('cache-control', 'public, max-age=14400');
+      return hit;
+    }),
+    put: vi.fn(async (key: Request, response: Response) => { stored.set(key.url, response.clone()); }),
+  };
+  vi.stubGlobal('caches', { default: cache });
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 503 })));
+  const env = {} as Parameters<typeof worker.fetch>[1];
+  const wait = vi.fn();
+  const ctx = { waitUntil: wait } as unknown as ExecutionContext;
+  const req = new Request('https://ncu.example/api/today');
+
+  const miss = await worker.fetch(req, env, ctx);
+  await Promise.all(wait.mock.calls.map(([promise]) => promise));
+  const hit = await worker.fetch(req, env, ctx);
+  const first = await miss.json() as Today;
+  await expect(hit.json()).resolves.toMatchObject({ now: first.now });
+  expect(miss.headers.get('cache-control')).toBe('no-store');
+  expect(hit.headers.get('cache-control')).toBe('no-store');
+  expect(cache.put.mock.calls[0][1].headers.get('cache-control')).toBe('public, max-age=300');
+
+  vi.setSystemTime(new Date('2026-12-01T08:20:01Z'));
+  const next = await worker.fetch(req, env, ctx);
+  expect(cache.put.mock.calls[1][0].url).not.toBe(cache.put.mock.calls[0][0].url);
+  await expect(next.json()).resolves.toMatchObject({ now: '2026-12-01T08:20:01.000Z' });
 });
