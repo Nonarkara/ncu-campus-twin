@@ -1,5 +1,4 @@
 import { AQI_MONITOR, stationFeed, ZHONGLI_STATION } from './shared/station-aqi';
-import type { CampusLayers } from './shared/campus-layers';
 import { initialAppearance, saveAppearance } from './shared/appearance';
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { currentBulletinItems, forecastExpiry, hasCurrentForecast, hasHourlyPoints, isRecent, PM25_MAX_AGE_MS, TODAY_MAX_AGE_MS, type Today, type Meta } from './shared/today';
@@ -27,7 +26,7 @@ import {
 } from './shared/campus';
 import timetable from '../data/timetable.json';
 import serviceCalendar from '../data/service-calendar.json';
-import { TwinLens, type Ndvi, type Layer, type VegetationView } from './TwinLens';
+import { TwinLens, type Layer, type VegetationView } from './TwinLens';
 import { FindLens } from './FindLens';
 import { isDirectory, type Directory } from './shared/directory';
 import type { Lens } from './CampusMap';
@@ -38,7 +37,7 @@ import { HeadwayStrip, HourlyStrip, IslandChart, SolarSeasons, type MetricKey } 
 import { NewsCorpusPanel, NewsTicker } from './NewsWire';
 import { NbsInspector } from './NbsInspector';
 import { fetchFeed } from './shared/fetch-feed';
-import { isCampusSnapshot, isEcoSnapshot, isNbsSnapshot, isSolarSnapshot, isSolarSeason, type SolarSnapshot } from './shared/snapshots';
+import { isCampusSnapshot, isEcoSnapshot, isNbsSnapshot, isSolarSnapshot, isSolarSeason, isNdviSnapshot, isCampusLayersSnapshot, type SolarSnapshot } from './shared/snapshots';
 import { useSnapshot } from './useSnapshot';
 
 function pollFeed<T>(load: (signal: AbortSignal) => Promise<T>, apply: (data: T) => void, fail: () => void) {
@@ -899,12 +898,10 @@ export function App() {
   const [portfolioIds, setPortfolioIds] = useState<Set<string>>(() => new Set(LAB_PRESET_IDS));
   const [focusCoord, setFocusCoord] = useState<{ coord: [number, number]; seq: number; stopRadius?: true } | null>(null);
   const [query, setQuery] = useState('');
-  const [campusLayers, setCampusLayers] = useState<CampusLayers | null>(null);
-  const [layerError, setLayerError] = useState(false);
-  const [layerAttempt, setLayerAttempt] = useState(0);
-  const [ndvi, setNdvi] = useState<Ndvi | null>(null);
-  const [ndviError, setNdviError] = useState(false);
-  const [ndviAttempt, setNdviAttempt] = useState(0);
+  const campusLayerSnapshot = useSnapshot('/data/campus-layers.json', isCampusLayersSnapshot, lens === 'twin');
+  const ndviSnapshot = useSnapshot('/data/ndvi.json', isNdviSnapshot, lens === 'twin');
+  const campusLayers = campusLayerSnapshot.data;
+  const ndvi = ndviSnapshot.data;
   const [vegetationView, setVegetationView] = useState<VegetationView>('latest');
   const [selectedNbsId, setSelectedNbsId] = useState<string | null>(null);
   const [liveSnapshot, setLive] = useState<Live | null>(null);
@@ -952,34 +949,6 @@ export function App() {
     return () => { stopRoad(); stopDocks(); stopNews(); };
   }, []);
 
-  useEffect(() => {
-    if (lens !== 'twin' || ndvi) return;
-    const controller = new AbortController();
-    setNdviError(false);
-    void fetchFeed<Ndvi>('/data/ndvi.json', controller.signal)
-      .then(dataset => {
-        if (!dataset?.meta?.scenes?.length || !dataset?.latest || !Array.isArray(dataset.grid?.features)) {
-          throw new Error('Invalid satellite layer');
-        }
-        if (!controller.signal.aborted) setNdvi(dataset);
-      })
-      .catch(() => { if (!controller.signal.aborted) setNdviError(true); });
-    return () => controller.abort();
-  }, [lens, ndvi, ndviAttempt]);
-  useEffect(() => {
-    if (lens !== 'twin' || campusLayers) return;
-    const controller = new AbortController();
-    setLayerError(false);
-    void fetchFeed<CampusLayers>('/data/campus-layers.json', controller.signal)
-      .then(data => {
-        if (!data?.meta?.asOf || !Array.isArray(data.parking?.features) || !Array.isArray(data.paths?.features)) {
-          throw new Error('Invalid campus layers');
-        }
-        if (!controller.signal.aborted) setCampusLayers(data);
-      })
-      .catch(() => { if (!controller.signal.aborted) setLayerError(true); });
-    return () => controller.abort();
-  }, [lens, campusLayers, layerAttempt]);
   const selectNbs = (id: string) => {
     setSelectedBuildingId(null);
     setSelectedNbsId(id);
@@ -1300,10 +1269,10 @@ export function App() {
         {lens === 'today' && (
           <TodayLens t={today} err={todayErr} campus={campus} live={live} news={news} onSelectBuilding={focusBuilding} l={l} />
         )}
-        {lens === 'twin' && ndviError && (
+        {lens === 'twin' && ndviSnapshot.error && (
           <div className="feed-notice">
             <p role="status">{l === 'en' ? 'Satellite comparison unavailable.' : '衛星影像比較暫時無法載入。'}</p>
-            <button onClick={() => setNdviAttempt(n => n + 1)}>{l === 'en' ? 'Retry' : '重試'}</button>
+            <button onClick={ndviSnapshot.retry}>{l === 'en' ? 'Retry' : '重試'}</button>
           </div>
         )}
         {lens === 'twin' && ecoSnapshot.error && <SnapshotNotice message={['Water and wildlife records unavailable.', '水系與物種紀錄暫時無法載入。']} retry={ecoSnapshot.retry} l={l} />}
@@ -1312,8 +1281,8 @@ export function App() {
           <TwinLens
             eco={eco}
             campusLayers={campusLayers}
-            layerError={layerError}
-            onRetryLayers={() => setLayerAttempt(n => n + 1)}
+            layerError={campusLayerSnapshot.error}
+            onRetryLayers={campusLayerSnapshot.retry}
             ndvi={ndvi}
             vegetationView={vegetationView}
             onVegetationView={setVegetationView}
@@ -1339,6 +1308,7 @@ export function App() {
         {lens === 'find' && (
           <FindLens
             dir={dir} status={dirStatus}
+            hasFootprint={id => campus?.buildings.features.some(f => f.properties.id === id) === true}
             onRetry={() => { setDirStatus('retrying'); setDirAttempt(n => n + 1); }}
             onFocusBuilding={(id, trigger) => { focusBuilding(id); showMap(trigger); }}
             l={l}
