@@ -251,8 +251,8 @@ export function CampusMap({
         },
       });
 
-      // 3D: NLSC measured heights (BUILD_H) + stated OSM floors extruded; unmeasured buildings stay flat
-      m.addLayer({ id: 'bld-3d', type: 'fill-extrusion', source: 'bld', filter: ['!=', ['get', 'height_m'], null], layout: { visibility: 'none' },
+      // Only the measured NLSC building height is extruded. Floor counts stay as attributes.
+      m.addLayer({ id: 'bld-3d', type: 'fill-extrusion', source: 'bld', filter: ['all', ['==', ['get', 'height_tier'], 'observed'], ['>', ['number', ['get', 'height_m'], 0], 0]], layout: { visibility: 'none' },
         paint: {
           'fill-extrusion-color': ['interpolate', ['linear'], ['get', 'height_m'], ...HEIGHT_RAMP],
           'fill-extrusion-height': ['get', 'height_m'],
@@ -727,8 +727,9 @@ export function CampusMap({
       const anchor = CAMPUS_ANCHORS[p.id];
       const name = (l === 'en' ? p.name_en ?? p.name : p.name) ?? (l === 'en' ? 'Unnamed building' : '未命名建物');
       const role = anchor ? ` · ${l === 'en' ? anchor.tag[0] : anchor.tag[1]}` : '';
-      const ht = p.height_m ? ` · ${p.height_m} m${p.levels ? ` (${p.levels}F)` : ''}` : '';
-      legend = `${name}${role} · ${p.area_m2} m²${ht}${p.kwp ? ` · ${Math.round(p.kwp)} kWp` : ''}`;
+      const ht = p.height_tier === 'observed' && p.height_m ? ` · ${p.height_m} m` : '';
+      const floors = p.levels ? (l === 'en' ? ` · ${p.levels} floors` : `・${p.levels} 層`) : '';
+      legend = `${name}${role} · ${p.area_m2} m²${ht}${floors}${p.kwp ? ` · ${Math.round(p.kwp)} kWp` : ''}`;
     }
   } else if (lens === 'power') {
     legend = portfolioIds.size

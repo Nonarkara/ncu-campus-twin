@@ -96,3 +96,25 @@ test('keeps Twin controls on the map and locates an observed repeat-change area'
   await page.getByRole('button', { name: 'Back to campus details' }).click();
   await expect(locate).toBeFocused();
 });
+
+test('separates the metric scale and headway labels under enlarged phone text', async ({ page }) => {
+  await page.route('**/api/today', route => route.fulfill({ json: bulletin }));
+  await page.goto('/');
+  await page.addStyleTag({ content: ':root { --t-body: 28px; --t-micro: 22px; --t-kpi: 36px; --t-hero: 80px; }' });
+  const scale = page.locator('.maplibregl-ctrl-scale');
+  const credits = page.locator('.maplibregl-ctrl-attrib');
+  await expect(scale).toBeVisible();
+  await expect(credits).toBeVisible();
+  const scaleBox = await scale.boundingBox();
+  const creditsBox = await credits.boundingBox();
+  expect(scaleBox.y + scaleBox.height).toBeLessThanOrEqual(creditsBox.y);
+
+  await page.getByRole('tab', { name: 'Move' }).click();
+  const chart = page.getByRole('img', { name: /Daily bus departure schedule/ });
+  await expect(chart).toBeVisible();
+  const labelsFit = await chart.locator('.headway-row > span').evaluateAll(labels => {
+    const boxes = labels.map(label => label.getBoundingClientRect()).filter(box => box.width > 0);
+    return boxes.every((bounds, index) => bounds.left >= 0 && (!index || boxes[index - 1].bottom <= bounds.top + 0.5));
+  });
+  expect(labelsFit).toBe(true);
+});

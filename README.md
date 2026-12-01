@@ -60,3 +60,9 @@ The browser refreshes Today every five minutes while the page is visible. The Wo
 `/api/health` is healthy when the three scheduled feeds are current: official Zhongli AQI, Freeway 1 detector readings, and news. The road observation timestamp and the Edge fetch's last failure time are independent. A local relay can keep the observation current during an Edge failure. Today and the browser's YouBike request report their own availability in the console.
 
 The archived Civil IoT sensor data remains under `var/civiliot/` where available. The catalogue still lists the sensor service, while the exact observations query tested on 2026-12-01 returned HTTP 500. The app keeps its existing time-limited lookup and labels Open-Meteo CAMS as modeled when it supplies the campus PM2.5 row. [Civil IoT catalogue](https://scidm.nchc.org.tw/zh_TW/dataset/moenviot)
+
+## Campus heights and repeat vegetation changes
+
+Only the NLSC measured building heights are extruded. The current snapshot has 80 measured footprints and 29 flat footprints. When OSM supplies only a floor count, it appears as a floor count in the inspector.
+
+In Twin → Repeat change, the field-check list groups edge-adjacent 20 m cells that declined in both Sentinel‑2 comparison passes. The locator centers on a source cell in the group. The area is the approximate footprint of those cells and the source scenes are listed beside the comparison method.

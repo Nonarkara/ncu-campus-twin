@@ -89,10 +89,9 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, v
   const inspectionAreas = useMemo(() => repeatScene && ndvi?.meta.resolutionM === 20
     ? repeatedVegetationAreas(ndvi.grid.features).slice(0, 3) : [], [ndvi, repeatScene]);
   const blds = campus?.buildings.features ?? [];
-  const measured = blds.filter(b => b.properties.height_tier === 'observed').length;
-  const modeledH = blds.filter(b => b.properties.height_tier === 'modeled').length;
-  const flatBlds = blds.filter(b => b.properties.height_m === null).length;
-  const maxH = blds.reduce((m, b) => Math.max(m, b.properties.height_m ?? 0), 0);
+  const measured = blds.filter(b => b.properties.height_tier === 'observed' && (b.properties.height_m ?? 0) > 0);
+  const flatBlds = blds.length - measured.length;
+  const maxH = Math.max(0, ...measured.map(b => b.properties.height_m ?? 0));
   const hMeta = campus?.meta.heights
     ? { source: campus.meta.heights.source, tier: 'observed', asOf: surveyMonth(blds) ?? campus.meta.heights.fetchedAt }
     : campus ? { source: 'OpenStreetMap', tier: campus.meta.tier, asOf: campus.meta.fetchedAt } : null;
@@ -246,7 +245,7 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, v
           <div>
             <dt>{l === 'en' ? '3D volume' : '建物量體'}</dt>
             <dd>
-              <b>{blds.length}</b> {l === 'en' ? 'buildings' : '棟'} · {measured} {l === 'en' ? 'NLSC LiDAR' : '棟光達實測'}{modeledH ? ` + ${modeledH} OSM` : ''} · max {maxH.toFixed(1)} m ({flatBlds} {l === 'en' ? 'flat' : '平面'})
+              <b>{blds.length}</b> {l === 'en' ? 'buildings' : '棟'} · {measured.length} {l === 'en' ? 'NLSC LiDAR' : '棟光達實測'}{maxH > 0 && ` · ${l === 'en' ? 'max' : '最高'} ${maxH.toFixed(1)} m`} ({flatBlds} {l === 'en' ? 'flat' : '平面'})
               <small><M m={hMeta} l={l} /></small>
             </dd>
           </div>

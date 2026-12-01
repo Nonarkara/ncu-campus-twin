@@ -176,21 +176,22 @@ function BuildingInspector({
           <dt>{l === 'en' ? 'Footprint / height' : '投影面積／高度'}</dt>
           <dd>
             {p.area_m2.toLocaleString()} m² ·{' '}
-            {p.height_m !== null
+            {p.height_tier === 'observed' && p.height_m !== null
               ? <>
                   {p.height_m} m{p.levels ? ` (${p.levels}F)` : ''}
                   <small>
-                    {p.height_tier === 'observed'
-                      ? (l === 'en' ? 'NLSC LiDAR' : '國土測繪光達')
-                        + (p.height_mdate ? ` · ${p.height_mdate.slice(0, 4)}-${p.height_mdate.slice(4)}` : '')
-                        + ((p.nlsc_n ?? 0) > 0
-                          ? (l === 'en' ? ` · ${p.nlsc_n} roof ${p.nlsc_n === 1 ? 'section' : 'sections'}` : `・${p.nlsc_n} 個屋頂分區`)
-                            + ((p.nlsc_n ?? 0) > 1 ? ` · ${p.nlsc_min}–${p.height_m} m` : '')
-                          : '')
-                      : (l === 'en' ? 'OSM floors × 3.5 m (modeled)' : 'OSM 樓層 × 3.5 m（模式）')}
+                    {l === 'en' ? 'NLSC LiDAR' : '國土測繪光達'}
+                    {p.height_mdate && ` · ${p.height_mdate.slice(0, 4)}-${p.height_mdate.slice(4)}`}
+                    {!!p.nlsc_n && <>
+                      {l === 'en' ? ` · ${p.nlsc_n} roof ${p.nlsc_n === 1 ? 'section' : 'sections'}` : `・${p.nlsc_n} 個屋頂分區`}
+                      {p.nlsc_n > 1 && ` · ${p.nlsc_min}–${p.height_m} m`}
+                    </>}
                   </small>
                 </>
-              : (l === 'en' ? 'height unknown (drawn flat)' : '無實測高度（維持平面）')}
+              : <>
+                {l === 'en' ? 'height unknown (drawn flat)' : '無實測高度（維持平面）'}
+                {p.levels && <small>{l === 'en' ? `${p.levels} floors · OSM` : `${p.levels} 層・OSM`}</small>}
+              </>}
             {identity && <small>
               <a href={CAMPUS_MAP_SOURCE.sourceUrl} target="_blank" rel="noopener noreferrer">
                 {l === 'en' ? 'NCU campus map' : '中大校園圖'} · {identity.grid} #{identity.number}{identity.code && ` · ${identity.code}`}
