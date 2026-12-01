@@ -67,7 +67,8 @@ export function isSolarSnapshot(data: unknown): data is SolarSnapshot {
 export function isSolarSeason(data: unknown): data is SolarSeason {
   return record(data) && record(data.meta) && source(data.meta) && text(data.meta.asOf) && text(data.meta.sourceUrl) &&
     finite(data.meta.latitude) && finite(data.meta.longitude) && Array.isArray(data.months) &&
-    data.months.length === 12 && data.months.every((m, index) => record(m) && m.month === index + 1 && finite(m.days) && finite(m.kwhM2));
+    data.months.length === 12 && data.months.every((m, index) => record(m) && m.month === index + 1 &&
+      finite(m.days) && Number.isInteger(m.days) && m.days >= 28 && m.days <= 31 && finite(m.kwhM2) && m.kwhM2 >= 0);
 }
 
 export function isEcoSnapshot(data: unknown): data is Eco {

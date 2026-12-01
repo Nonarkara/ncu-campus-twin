@@ -550,7 +550,7 @@ function PowerLens({
   });
 
   const named = allB.filter(b => b.name).slice(0, 10);
-  const max = named[0]?.kwp ?? 1;
+  const max = Math.max(named[0]?.kwp ?? 0, 1);
   const a = solar?.meta.assumptions;
   const co2Selected = annualCo2Tonnes(selectedKwhYr);
   const pctOfPlan = Math.round((selectedKwp / MICROGRID_LOI.plannedPvKwp) * 100);
