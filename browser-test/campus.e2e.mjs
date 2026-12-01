@@ -76,3 +76,23 @@ test('retries a missing campus snapshot and leaves other datasets usable', async
   await search.fill('圖書館');
   await expect(page.locator('.search-hits').getByRole('button').first()).toBeVisible();
 });
+
+test('keeps Twin controls on the map and locates an observed repeat-change area', async ({ page }) => {
+  await page.route('**/api/today', route => route.fulfill({ json: bulletin }));
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Twin' }).click();
+  const layers = page.locator('#map-region').getByRole('group', { name: 'Map layers' });
+  const parking = layers.getByRole('button', { name: 'Parking' });
+  await parking.click();
+  await expect(parking).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('OSM parking · P car', { exact: false })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Repeat change' }).click();
+  const checks = page.getByRole('region', { name: 'Vegetation field checks' });
+  await expect(checks.getByRole('button', { name: /Locate/ })).toHaveCount(3);
+  const locate = checks.getByRole('button', { name: /Locate/ }).first();
+  await locate.click();
+  await expect(page.locator('#map-region')).toBeFocused();
+  await page.getByRole('button', { name: 'Back to campus details' }).click();
+  await expect(locate).toBeFocused();
+});
