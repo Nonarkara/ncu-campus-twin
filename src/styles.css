@@ -331,6 +331,11 @@ details.cat[open] summary::after { content: '⌄'; }
   .mapctl button { min-height: 32px; }
   .legend { position: static; max-width: none; margin: 4px 12px; border: 0; padding: 2px 0; }
 }
+@media (min-width: 640px) and (max-width: 899px) and (max-height: 490px) {
+  .nav-row { flex-direction: row; gap: 12px; }
+  .nav-row .tabs { flex: 1 1 auto; min-width: 0; }
+  .nav-row .search-wrap { flex: 0 1 30%; min-width: 0; border-top: 0; border-left: 1px solid var(--line); padding-inline-start: 8px; }
+}
 .feed-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: var(--t-micro); color: var(--dim); }
 .feed-notice button { min-height: 32px; text-decoration: underline; }
 .tk-stale { flex: none; color: var(--dim); font-size: var(--t-micro); }
