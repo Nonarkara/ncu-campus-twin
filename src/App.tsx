@@ -99,7 +99,7 @@ function age(iso: string | null, l: L) {
 }
 
 const MetaLine = ({ m, l }: { m: Meta; l: L }) => (
-  <span className="nb">{m.source} · {l === 'en' ? m.tier : TIER[m.tier] ?? m.tier} · {age(m.asOf, l)}</span>
+  <span>{m.source} · {l === 'en' ? m.tier : TIER[m.tier] ?? m.tier} · {age(m.asOf, l)}</span>
 );
 
 const OPERATOR_TIMETABLES = {
@@ -578,7 +578,7 @@ function PowerLens({
         </p>
       </div>
 
-      <p className="meta power-basis">
+      <p className="meta">
         {forecast && today ? <>
           {l === 'en' ? 'Forecast-assisted scenario' : '預報輔助情境'} · <MetaLine m={today.forecastMeta} l={l} /> ·{' '}
           <time dateTime={`${forecast.time}:00+08:00`}>{forecast.time.replace('T', ' ')} TPE</time>
@@ -1075,9 +1075,15 @@ export function App() {
   }, [selectedBuildingId]);
   const shownForLayers = useRef(false); // first layer toggle on phone reveals the map once, later ones don't yank the page
   const mapReturn = useRef<HTMLElement | null>(null);
+  const [hasMapReturn, setHasMapReturn] = useState(false);
+  useEffect(() => {
+    mapReturn.current = null;
+    setHasMapReturn(false);
+  }, [lens]);
   const showMap = (trigger?: HTMLElement) => {
     if (window.innerWidth >= 900) return;
     mapReturn.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setHasMapReturn(true);
     requestAnimationFrame(() => {
       const region = document.getElementById('map-region');
       region?.focus({ preventScroll: true });
@@ -1086,8 +1092,13 @@ export function App() {
   };
   const returnFromMap = () => {
     const previous = mapReturn.current;
-    if (previous?.isConnected && previous !== document.body) previous.focus();
-    else document.getElementById(`lens-tab-${lens}`)?.focus();
+    const target = previous?.isConnected && previous !== document.body
+      ? previous
+      : document.getElementById(`lens-tab-${lens}`);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    mapReturn.current = null;
+    setHasMapReturn(false);
   };
   const focusBuilding = (id: string) => {
     setSelectedBuildingId(id);
@@ -1100,7 +1111,7 @@ export function App() {
 
   const focusStop = (name: string | null) => {
     setSelectedStopName(prev => (prev === name ? null : name));
-    if (!name || !campus) return;
+    if (!name || !campus || name === selectedStopName) return;
     const s = campus.stops.features.find(f => f.properties.name === name);
     if (s) {
       setFocusCoord(prev => ({ coord: s.geometry.coordinates, stopRadius: true, seq: (prev?.seq ?? 0) + 1 }));
@@ -1140,9 +1151,41 @@ export function App() {
   };
   const tabs = useMemo(() => (['today', 'twin', 'power', 'move', 'find'] as Lens[]), []);
 
+  const mapFirst = lens === 'today' || lens === 'twin';
+  const mapRegion = (
+    <div key="map" className="map-col" id="map-region" tabIndex={-1} role="region" aria-label={l === 'en' ? 'Campus map' : '校園地圖'}>
+      <MapBoundary l={l}>
+        <Suspense fallback={<div id="map" className="map map-loading" role="status">{l === 'en' ? 'Loading map…' : '載入地圖中…'}</div>}>
+          <CampusMap
+            appearance={appearance}
+            lens={lens}
+            l={l}
+            campus={campus}
+            selectedBuildingId={selectedBuildingId}
+            onSelectBuilding={id => {
+              setSelectedNbsId(null);
+              if (id === selectedBuildingId) revealInspector();
+              else inspectFromMap.current = true;
+              focusBuilding(id);
+            }}
+            portfolioIds={portfolioIds}
+            selectedStopName={selectedStopName}
+            onSelectStop={focusStop}
+            focusCoord={focusCoord}
+            twin={twin}
+          />
+        </Suspense>
+      </MapBoundary>
+      {hasMapReturn && <button className="map-return" onClick={returnFromMap}>
+        {l === 'en' ? 'Back to campus details' : '返回校園資訊'}
+      </button>}
+      <NewsTicker news={news} l={l} />
+    </div>
+  );
+
   return (
     <div className="app">
-      <section className="panel">
+      <div className="app-head">
         <header className="bar">
           <div className="brand">中央大學 <span>NCU Twin</span></div>
           <div>
@@ -1220,6 +1263,11 @@ export function App() {
           </ul>
         )}
 
+      </div>
+
+      {mapFirst && mapRegion}
+
+      <section key="details" className="panel">
         {selectedNbsId && nbs && (
           <NbsInspector
             dataset={nbs}
@@ -1250,9 +1298,6 @@ export function App() {
           <div key={k} id={`lens-panel-${k}`} role="tabpanel" aria-labelledby={`lens-tab-${k}`} hidden />
         ))}
         <div id={`lens-panel-${lens}`} role="tabpanel" aria-labelledby={`lens-tab-${lens}`}>
-        {(lens === 'today' || lens === 'twin') && (
-          <button className="tomap" onClick={e => showMap(e.currentTarget)}>{l === 'en' ? 'Campus map ↓' : '校園地圖 ↓'}</button>
-        )}
         {lens === 'today' && (
           <TodayLens t={today} err={todayErr} campus={campus} live={live} news={news} onSelectBuilding={focusBuilding} l={l} />
         )}
@@ -1322,7 +1367,9 @@ export function App() {
             l={l}
           />
         )}
-
+        {mapFirst && (
+          <button className="tomap" onClick={e => showMap(e.currentTarget)}>{l === 'en' ? '↑ Back to map' : '↑ 返回地圖'}</button>
+        )}
         </div>
 
         <p className="note">
@@ -1333,32 +1380,7 @@ export function App() {
         </p>
       </section>
 
-      <div className="map-col" id="map-region" tabIndex={-1} role="region" aria-label={l === 'en' ? 'Campus map' : '校園地圖'}>
-        <button className="map-return" onClick={returnFromMap}>{l === 'en' ? '↑ Back to campus details' : '↑ 返回校園資訊'}</button>
-        <MapBoundary l={l}>
-          <Suspense fallback={<div id="map" className="map map-loading" role="status">{l === 'en' ? 'Loading map…' : '載入地圖中…'}</div>}>
-            <CampusMap
-              appearance={appearance}
-              lens={lens}
-              l={l}
-              campus={campus}
-              selectedBuildingId={selectedBuildingId}
-              onSelectBuilding={id => {
-                setSelectedNbsId(null);
-                if (id === selectedBuildingId) revealInspector();
-                else inspectFromMap.current = true;
-                focusBuilding(id);
-              }}
-              portfolioIds={portfolioIds}
-              selectedStopName={selectedStopName}
-              onSelectStop={focusStop}
-              focusCoord={focusCoord}
-              twin={twin}
-            />
-          </Suspense>
-        </MapBoundary>
-        <NewsTicker news={news} l={l} />
-      </div>
+      {!mapFirst && mapRegion}
     </div>
   );
 }

@@ -156,15 +156,6 @@ export function CampusMap({
     m.touchZoomRotate.disableRotation();
     map.current = m;
 
-    let w = el.current!.clientWidth;
-    m.on('resize', () => {
-      const nw = el.current!.clientWidth;
-      if (nw !== w) {
-        w = nw;
-        m.fitBounds(BOUNDS, { padding: 28, animate: false });
-      }
-    });
-
     m.on('load', () => {
       m.addSource('ctx', { type: 'geojson', data: EMPTY_FC });
       m.addSource('sur-bld', { type: 'geojson', data: EMPTY_FC });
@@ -767,6 +758,7 @@ export function CampusMap({
         )}
         <button onClick={resetView} aria-label={l === 'en' ? 'Reset map view' : '重置地圖視角'}>{l === 'en' ? 'Reset' : '重置'}</button>
       </div>
+      <div className="map-surface" ref={el} />
       <div className="legend">{legend}
         {lens === 'twin' && twin.layers.has('parking') && (
           <span className="layer-key">{l === 'en' ? 'OSM parking · P car · M motorcycle · B bicycle' : 'OSM 停車 · P 汽車 · M 機車 · B 自行車'}
@@ -776,7 +768,6 @@ export function CampusMap({
           <span className="layer-key">{l === 'en' ? 'Simulated students · dots locate walkers · zoom for 1.7 m figures' : '模擬學生・點為行人位置・放大可見 1.7 公尺人像'}</span>
         )}
       </div>
-      <div className="map-surface" ref={el} />
     </div>
   );
 }
