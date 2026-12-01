@@ -2,7 +2,7 @@
 import { buildToday, isRecent, PM25_MAX_AGE_MS, type Feed, type Forecast, type Air } from '../src/shared/today';
 import { stationFeed } from '../src/shared/station-aqi';
 import { readStationAqi, updateStationAqi } from './station-aqi';
-import { LOCAL_LIVE_MAX_AGE_MS, parseVDLive, type Live } from '../src/shared/live';
+import { LOCAL_LIVE_MAX_AGE_MS, parseVDLive, VDS, type Live } from '../src/shared/live';
 import {
   NEWS_FEEDS,
   mergeNewsCorpus,
@@ -124,7 +124,14 @@ function elapsed(at: string | null, now = Date.now()): number {
 
 function roadSnapshot(raw: string | null, now = Date.now()): Live['road']['data'] {
   const rows = decodeKV(raw);
-  return Array.isArray(rows) ? rows.filter(r => r && typeof r.at === 'string' && Number.isFinite(elapsed(r.at, now))) : [];
+  if (!Array.isArray(rows)) return [];
+  return VDS.flatMap(detector => {
+    const valid = rows.filter(row => row?.id === detector.id && typeof row.at === 'string' &&
+      Number.isFinite(elapsed(row.at, now)) && Number.isFinite(row.vph) && row.vph >= 0 &&
+      (row.speed === null || (Number.isFinite(row.speed) && row.speed >= 0)));
+    const latest = valid.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+    return latest ? [{ ...detector, at: latest.at, speed: latest.speed, vph: latest.vph }] : [];
+  });
 }
 
 interface NewsStore { updatedAt: string | null; items: NewsItem[] }
@@ -233,7 +240,8 @@ async function health(env: Env): Promise<Response> {
   const newsFresh = newsState === 'live';
 
   const aqiMeta = stationFeed(aqi?.observation ?? null, nowMs).meta;
-  const status = roadFresh && newsFresh ? 'ok' : 'degraded';
+  const status = roadFresh && newsFresh && aqiMeta.tier === 'live' ? 'ok' : 'degraded';
+  const edgeFailureAt = roadErr?.split(' ')[0] ?? null;
   return new Response(
     JSON.stringify({
       status,
@@ -242,10 +250,14 @@ async function health(env: Env): Promise<Response> {
       loops: {
         aqi: { tier: aqiMeta.tier, asOf: aqiMeta.asOf, lastAttemptAt: aqi?.lastAttemptAt ?? null,
           lastSuccessAt: aqi?.lastSuccessAt ?? null, outcome: aqi?.outcome ?? null, httpStatus: aqi?.httpStatus ?? null },
-        road: { tier: roadFresh ? 'live' : 'stale', asOf: roadAsOf, ageMin: roadAgeMin, detectors: roadAll.length },
+        road: {
+          tier: roadFresh ? 'live' : roadAll.length ? 'stale' : 'unavailable',
+          asOf: roadAsOf, ageMin: roadAgeMin, detectors: roadAll.length,
+          lastEdgeFailureAt: Number.isFinite(elapsed(edgeFailureAt, nowMs)) ? edgeFailureAt : null,
+        },
         news: { tier: newsState, asOf: newsAsOf, lastAttemptAt: Number.isFinite(elapsed(newsAttempt, nowMs)) ? newsAttempt : null, ageMin: newsAgeMin, articles: newsStore?.items?.length ?? 0 },
       },
-      edgeCronNote: roadErr ? 'Edge cron cannot reach tisvcloud (expected 522); Mac relay owns KV updates.' : null,
+      edgeCronNote: roadErr ? 'An edge pull failed. Detector freshness is independent of the edge attempt.' : null,
     }),
     { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } },
   );

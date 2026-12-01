@@ -1,5 +1,4 @@
 import { AQI_MONITOR, stationFeed, ZHONGLI_STATION } from './shared/station-aqi';
-import type { CampusLayers } from './shared/campus-layers';
 import { initialAppearance, saveAppearance } from './shared/appearance';
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { currentBulletinItems, forecastExpiry, hasCurrentForecast, hasHourlyPoints, isRecent, PM25_MAX_AGE_MS, TODAY_MAX_AGE_MS, type Today, type Meta } from './shared/today';
@@ -27,22 +26,19 @@ import {
 } from './shared/campus';
 import timetable from '../data/timetable.json';
 import serviceCalendar from '../data/service-calendar.json';
-import { TwinLens, type Eco, type Ndvi, type Layer, type VegetationView } from './TwinLens';
+import { TwinLens, type Layer, type VegetationView } from './TwinLens';
 import { FindLens } from './FindLens';
 import { isDirectory, type Directory } from './shared/directory';
 import type { Lens } from './CampusMap';
 import { MapBoundary } from './MapBoundary';
-import { DOCK_EN, LOCAL_LIVE_MAX_AGE_MS, SLOW_KMH, parseYouBike, type Live } from './shared/live';
+import { DOCK_EN, currentLocalReadings, LOCAL_LIVE_MAX_AGE_MS, SLOW_KMH, parseYouBike, type Live } from './shared/live';
 import type { NewsPayload } from './shared/news';
-import { HeadwayStrip, HourlyStrip, IslandChart, SolarSeasons, type SolarSeason, type MetricKey } from './Charts';
+import { HeadwayStrip, HourlyStrip, IslandChart, SolarSeasons, type MetricKey } from './Charts';
 import { NewsCorpusPanel, NewsTicker } from './NewsWire';
-import { NbsInspector, type NbsDataset } from './NbsInspector';
-
-async function fetchFeed<T>(url: string, signal: AbortSignal, cache?: RequestCache): Promise<T> {
-  const response = await fetch(url, { cache, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
-  if (!response.ok) throw new Error(`Feed returned ${response.status}`);
-  return response.json() as Promise<T>;
-}
+import { NbsInspector } from './NbsInspector';
+import { fetchFeed } from './shared/fetch-feed';
+import { isCampusSnapshot, isEcoSnapshot, isNbsSnapshot, isSolarSnapshot, isSolarSeason, isNdviSnapshot, isCampusLayersSnapshot, type SolarSnapshot } from './shared/snapshots';
+import { useSnapshot } from './useSnapshot';
 
 function pollFeed<T>(load: (signal: AbortSignal) => Promise<T>, apply: (data: T) => void, fail: () => void) {
   const lifetime = new AbortController();
@@ -154,7 +150,7 @@ function BuildingInspector({
     ? haversineMeters(center, polygonCentroid(subFeat.geometry.coordinates[0]))
     : null;
   const nearStop = nearestOnCampusStop(center, campus.stops.features);
-  const todayKwh = today && p.kwp > 0 ? todayPvKwh(p.kwp, today.hourly) : null;
+  const todayKwh = today && hasCurrentForecast(today, Date.now()) && p.kwp > 0 ? todayPvKwh(p.kwp, today.hourly) : null;
   const lowKwp = +(p.kwp * 0.5).toFixed(1);
   const co2 = p.kwh_yr > 0 ? annualCo2Tonnes(p.kwh_yr) : 0;
   const UNIT_ZH: Record<string, string> = { seats: '席', beds: '床', spaces: '格' };
@@ -210,8 +206,8 @@ function BuildingInspector({
               {todayKwh !== null && (
                 <small>
                   {l === 'en'
-                    ? `~${todayKwh.toLocaleString()} kWh today (high case · Open-Meteo GHI)`
-                    : `今日預估 ~${todayKwh.toLocaleString()} kWh（高情境・Open-Meteo 日照）`}
+                    ? `~${todayKwh.toLocaleString()} kWh in forecast window (high case · Open-Meteo GHI)`
+                    : `預報時段推估 ~${todayKwh.toLocaleString()} kWh（高情境・Open-Meteo 日照）`}
                 </small>
               )}
             </dd>
@@ -289,12 +285,8 @@ function TodayLens({
   const station = live?.stationAqi;
   const aqiMeta = station && stationFeed(station.data, nowMs).meta;
   const aqiKm = (haversineMeters([121.1916, 24.9684], ZHONGLI_STATION) / 1000).toFixed(1);
-  const currentRoad = live?.road.meta.tier === 'live'
-    ? live.road.data.filter(f => f.kind === 'main' && isRecent(f.at, nowMs, LOCAL_LIVE_MAX_AGE_MS))
-    : [];
-  const currentDocks = live?.docks.meta.tier === 'live'
-    ? live.docks.data.filter(d => isRecent(d.at, nowMs, LOCAL_LIVE_MAX_AGE_MS))
-    : [];
+  const currentRoad = live?.road.data.filter(f => f.kind === 'main') ?? [];
+  const currentDocks = live?.docks.data ?? [];
   const roadAsOf = currentRoad.map(f => f.at).sort().at(-1) ?? null;
   const docksAsOf = currentDocks.map(d => d.at).sort().at(-1) ?? null;
   const slowRoad = currentRoad.filter(f => f.speed !== null && f.speed < SLOW_KMH);
@@ -506,11 +498,20 @@ function TodayLens({
   );
 }
 
-interface SolarB { id: string; name: string | null; name_en: string | null; kwp: number; kwh_yr: number; area_m2: number }
+function SnapshotNotice({ message, retry, l }: { message: [string, string]; retry: () => void; l: L }) {
+  return (
+    <div className="feed-notice">
+      <p role="status">{pick(message, l)}</p>
+      <button onClick={retry}>{l === 'en' ? 'Retry' : '重試'}</button>
+    </div>
+  );
+}
 
 function PowerLens({
   today,
   solar,
+  solarError,
+  retrySolar,
   portfolioIds,
   onTogglePortfolio,
   onSetPortfolio,
@@ -518,7 +519,9 @@ function PowerLens({
   l,
 }: {
   today: Today | null;
-  solar: any;
+  solar: SolarSnapshot | null;
+  solarError: boolean;
+  retrySolar: () => void;
   portfolioIds: Set<string>;
   onTogglePortfolio: (id: string) => void;
   onSetPortfolio: (ids: string[]) => void;
@@ -527,19 +530,8 @@ function PowerLens({
 }) {
   const [loadKw, setLoadKw] = useState(600);
   const [useSelected, setUseSelected] = useState(false);
-  const [season, setSeason] = useState<SolarSeason | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch('/data/solar-season.json', { signal: controller.signal })
-      .then(r => { if (!r.ok) throw new Error('Solar history unavailable'); return r.json() as Promise<SolarSeason>; })
-      .then(setSeason).catch(() => {});
-    return () => controller.abort();
-  }, []);
-
-  if (!solar) return <p className="note">{tr('loading', l)}</p>;
-
-  const allB: SolarB[] = solar.buildings;
+  const season = useSnapshot('/data/solar-season.json', isSolarSeason);
+  const allB = solar?.buildings ?? [];
   const selectedB = allB.filter(b => portfolioIds.has(b.id));
   const selectedKwp = +selectedB.reduce((s, b) => s + b.kwp, 0).toFixed(1);
   const selectedKwhYr = selectedB.reduce((s, b) => s + b.kwh_yr, 0);
@@ -557,9 +549,9 @@ function PowerLens({
     horizonHours,
   });
 
-  const named: SolarB[] = allB.filter(b => b.name).slice(0, 10);
-  const max = named[0]?.kwp ?? 1;
-  const a = solar.meta.assumptions;
+  const named = allB.filter(b => b.name).slice(0, 10);
+  const max = Math.max(named[0]?.kwp ?? 0, 1);
+  const a = solar?.meta.assumptions;
   const co2Selected = annualCo2Tonnes(selectedKwhYr);
   const pctOfPlan = Math.round((selectedKwp / MICROGRID_LOI.plannedPvKwp) * 100);
 
@@ -613,6 +605,7 @@ function PowerLens({
             </button>
             <button
               aria-pressed={useSelected}
+              disabled={!solar}
               onClick={() => {
                 if (!selectedB.length) onSetPortfolio(LAB_PRESET_IDS);
                 setUseSelected(true);
@@ -630,60 +623,64 @@ function PowerLens({
         </p>
       </div>
 
-      <div className="strip-head">
-        <h2 className="h">
-          {l === 'en'
-            ? <>Siting portfolio ({selectedB.length} roofs · {Math.round(selectedKwp)} <span className="unit-case">kWp</span>)</>
-            : <>選址組合（{selectedB.length} 棟・{Math.round(selectedKwp)} <span className="unit-case">kWp</span>）</>}
-        </h2>
-        <div className="seg">
-          <button onClick={() => { onSetPortfolio(LAB_PRESET_IDS); setUseSelected(true); }}>
-            {l === 'en' ? 'EE + Labs' : '電機+精密'}
-          </button>
-          <button onClick={() => { onSetPortfolio([]); setUseSelected(false); }}>
-            {l === 'en' ? 'Clear' : '清除'}
-          </button>
+      {solarError && <SnapshotNotice message={['Rooftop portfolio unavailable.', '屋頂選址組合暫時無法載入。']} retry={retrySolar} l={l} />}
+      {!solar && !solarError && <p className="meta" role="status">{l === 'en' ? 'Loading rooftop portfolio…' : '正在讀取屋頂選址組合…'}</p>}
+      {solar && <>
+        <div className="strip-head">
+          <h2 className="h">
+            {l === 'en'
+              ? <>Siting portfolio ({selectedB.length} roofs · {Math.round(selectedKwp)} <span className="unit-case">kWp</span>)</>
+              : <>選址組合（{selectedB.length} 棟・{Math.round(selectedKwp)} <span className="unit-case">kWp</span>）</>}
+          </h2>
+          <div className="seg">
+            <button onClick={() => { onSetPortfolio(LAB_PRESET_IDS); setUseSelected(true); }}>
+              {l === 'en' ? 'EE + Labs' : '電機+精密'}
+            </button>
+            <button onClick={() => { onSetPortfolio([]); setUseSelected(false); }}>
+              {l === 'en' ? 'Clear' : '清除'}
+            </button>
+          </div>
         </div>
-      </div>
 
-      {selectedB.length > 0 ? (
-        <p className="meta">
-          {l === 'en'
-            ? <>{pctOfPlan}% of 250 kWp Phase 1 · {Math.round(selectedKwhYr / 1000).toLocaleString()} MWh/yr · {co2Selected.toLocaleString()} t <span className="nb">CO₂e/yr</span> avoided (MOEA 0.474 kg/kWh)</>
-            : <>達第一期 250 kWp 之 {pctOfPlan}% · 年發電 {Math.round(selectedKwhYr / 1000).toLocaleString()} MWh · 減碳 {co2Selected.toLocaleString()} 公噸 <span className="nb">CO₂e/年</span></>}
-        </p>
-      ) : (
-        <p className="meta">
-          {l === 'en'
-            ? `Campus ceiling: ${(solar.total_kwp_low / 1000).toFixed(1)}–${(solar.total_kwp / 1000).toFixed(1)} MWp across ${solar.buildings.length} roofs. Click roofs on the map or below to site.`
-            : `全校屋頂潛力 ${(solar.total_kwp_low / 1000).toFixed(1)}–${(solar.total_kwp / 1000).toFixed(1)} MWp（${solar.buildings.length} 棟）。點選地圖或下方屋頂加入微電網。`}
-        </p>
-      )}
+        {selectedB.length > 0 ? (
+          <p className="meta">
+            {l === 'en'
+              ? <>{pctOfPlan}% of 250 kWp Phase 1 · {Math.round(selectedKwhYr / 1000).toLocaleString()} MWh/yr · {co2Selected.toLocaleString()} t <span className="nb">CO₂e/yr</span> avoided (MOEA 0.474 kg/kWh)</>
+              : <>達第一期 250 kWp 之 {pctOfPlan}% · 年發電 {Math.round(selectedKwhYr / 1000).toLocaleString()} MWh · 減碳 {co2Selected.toLocaleString()} 公噸 <span className="nb">CO₂e/年</span></>}
+          </p>
+        ) : (
+          <p className="meta">
+            {l === 'en'
+              ? `Campus ceiling: ${(solar.total_kwp_low / 1000).toFixed(1)}–${(solar.total_kwp / 1000).toFixed(1)} MWp across ${solar.buildings.length} roofs. Click roofs on the map or below to site.`
+              : `全校屋頂潛力 ${(solar.total_kwp_low / 1000).toFixed(1)}–${(solar.total_kwp / 1000).toFixed(1)} MWp（${solar.buildings.length} 棟）。點選地圖或下方屋頂加入微電網。`}
+          </p>
+        )}
 
-      <h2 className="h">{l === 'en' ? 'Largest named roofs (click name to focus, + to site)' : '最大屋頂（點名稱定位，+ 納入）'}</h2>
-      <ul className="bars">
-        {named.map(b => {
-          const picked = portfolioIds.has(b.id);
-          return (
-            <li key={b.id} className={picked ? 'picked' : ''}>
-              <button className="row-link" onClick={() => onFocusBuilding(b.id)}>
-                {l === 'en' ? (b.name_en ?? b.name) : b.name}
-              </button>
-              <span className="row-val">{Math.round(b.kwp)}</span>
-              <button
-                className={`row-add ${picked ? 'on' : ''}`}
-                onClick={() => onTogglePortfolio(b.id)}
-                aria-label={picked ? 'Remove from microgrid' : 'Add to microgrid'}
-              >
-                {picked ? '✓' : '+'}
-              </button>
-              <i style={{ width: `${(b.kwp / max) * 100}%` }} />
-            </li>
-          );
-        })}
-      </ul>
-
-      {season && <SolarSeasons season={season} installedKwp={activeKwp} pr={a.pr} l={l} />}
+        <h2 className="h">{l === 'en' ? 'Largest named roofs (click name to focus, + to site)' : '最大屋頂（點名稱定位，+ 納入）'}</h2>
+        <ul className="bars">
+          {named.map(b => {
+            const picked = portfolioIds.has(b.id);
+            return (
+              <li key={b.id} className={picked ? 'picked' : ''}>
+                <button className="row-link" onClick={() => onFocusBuilding(b.id)}>
+                  {l === 'en' ? (b.name_en ?? b.name) : b.name}
+                </button>
+                <span className="row-val">{Math.round(b.kwp)}</span>
+                <button
+                  className={`row-add ${picked ? 'on' : ''}`}
+                  onClick={() => onTogglePortfolio(b.id)}
+                  aria-label={picked ? 'Remove from microgrid' : 'Add to microgrid'}
+                >
+                  {picked ? '✓' : '+'}
+                </button>
+                <i style={{ width: `${(b.kwp / max) * 100}%` }} />
+              </li>
+            );
+          })}
+        </ul>
+      </>}
+      {season.data && <SolarSeasons season={season.data} installedKwp={activeKwp} pr={a?.pr ?? MICROGRID_LOI.pr} l={l} />}
+      {season.error && <SnapshotNotice message={['Seasonal sunshine unavailable.', '季節日照暫時無法載入。']} retry={season.retry} l={l} />}
 
       <h2 className="h">{l === 'en' ? 'Campus energy projects' : '校園能源計畫'}</h2>
       <dl className="rows energy-reference">
@@ -705,7 +702,7 @@ function PowerLens({
         </div>
       </dl>
 
-      <details className="off">
+      {solar && a && <details className="off">
         <summary>{l === 'en' ? 'Model assumptions & sources ›' : '模型假設與資料來源 ›'}</summary>
         <dl className="rows">
           <div><dt>{l === 'en' ? 'Microgrid LOI' : '微電網意向書'}</dt><dd>{solar.planned_source}</dd></div>
@@ -714,7 +711,7 @@ function PowerLens({
           <div><dt>{l === 'en' ? 'Campus load' : '校園用電'}</dt><dd>{l === 'en' ? 'Not public — slider is scenario input only, needs 總務處 AMI' : '未公開，拉桿僅為情境輸入，需總務處電表'}</dd></div>
         </dl>
         <p className="note">{a.note} <MetaLine m={{ source: solar.meta.source, tier: solar.meta.tier, asOf: '2025' }} l={l} /></p>
-      </details>
+      </details>}
     </>
   );
 }
@@ -888,25 +885,31 @@ export function App() {
 
   const [today, setToday] = useState<Today | null>(null);
   const [todayErr, setTodayErr] = useState(false);
-  const [campus, setCampus] = useState<CampusData | null>(null);
-  const [solar, setSolar] = useState<any>(null);
+  const campusSnapshot = useSnapshot('/data/campus.json', isCampusSnapshot);
+  const campus = campusSnapshot.data;
+  const solarSnapshot = useSnapshot('/data/solar.json', isSolarSnapshot, lens === 'power');
+  const ecoSnapshot = useSnapshot('/data/eco.json', isEcoSnapshot, lens === 'twin');
+  const nbsSnapshot = useSnapshot('/data/nbs.json', isNbsSnapshot, lens === 'twin');
+  const eco = ecoSnapshot.data;
+  const nbs = nbsSnapshot.data;
 
   const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null);
   const [selectedStopName, setSelectedStopName] = useState<string | null>(null);
   const [portfolioIds, setPortfolioIds] = useState<Set<string>>(() => new Set(LAB_PRESET_IDS));
   const [focusCoord, setFocusCoord] = useState<{ coord: [number, number]; seq: number; stopRadius?: true } | null>(null);
   const [query, setQuery] = useState('');
-  const [eco, setEco] = useState<Eco | null>(null);
-  const [campusLayers, setCampusLayers] = useState<CampusLayers | null>(null);
-  const [layerError, setLayerError] = useState(false);
-  const [layerAttempt, setLayerAttempt] = useState(0);
-  const [ndvi, setNdvi] = useState<Ndvi | null>(null);
-  const [ndviError, setNdviError] = useState(false);
-  const [ndviAttempt, setNdviAttempt] = useState(0);
+  const campusLayerSnapshot = useSnapshot('/data/campus-layers.json', isCampusLayersSnapshot, lens === 'twin');
+  const ndviSnapshot = useSnapshot('/data/ndvi.json', isNdviSnapshot, lens === 'twin');
+  const campusLayers = campusLayerSnapshot.data;
+  const ndvi = ndviSnapshot.data;
   const [vegetationView, setVegetationView] = useState<VegetationView>('latest');
-  const [nbs, setNbs] = useState<NbsDataset | null>(null);
   const [selectedNbsId, setSelectedNbsId] = useState<string | null>(null);
-  const [live, setLive] = useState<Live | null>(null);
+  const [liveSnapshot, setLive] = useState<Live | null>(null);
+  const live = useMemo(() => {
+    if (!liveSnapshot) return null;
+    const time = Date.now();
+    return { ...liveSnapshot, docks: currentLocalReadings(liveSnapshot.docks, time), road: currentLocalReadings(liveSnapshot.road, time) };
+  }, [liveSnapshot, clock]);
   const [news, setNews] = useState<NewsPayload | null>(null);
   const [dir, setDir] = useState<Directory | null>(null);
   const [dirStatus, setDirStatus] = useState<'loading' | 'error' | 'retrying'>('loading');
@@ -946,40 +949,6 @@ export function App() {
     return () => { stopRoad(); stopDocks(); stopNews(); };
   }, []);
 
-  // Heavy Twin layers (eco + Sentinel-2 NDVI grid + NbS field survey) load on first visit to Twin
-  useEffect(() => {
-    if (lens !== 'twin') return;
-    if (!eco) fetch('/data/eco.json').then(r => r.json() as Promise<Eco>).then(setEco).catch(() => {});
-    if (!nbs) fetch('/data/nbs.json').then(r => r.json() as Promise<NbsDataset>).then(setNbs).catch(() => {});
-  }, [lens, eco, nbs]);
-  useEffect(() => {
-    if (lens !== 'twin' || ndvi) return;
-    const controller = new AbortController();
-    setNdviError(false);
-    void fetchFeed<Ndvi>('/data/ndvi.json', controller.signal)
-      .then(dataset => {
-        if (!dataset?.meta?.scenes?.length || !dataset?.latest || !Array.isArray(dataset.grid?.features)) {
-          throw new Error('Invalid satellite layer');
-        }
-        if (!controller.signal.aborted) setNdvi(dataset);
-      })
-      .catch(() => { if (!controller.signal.aborted) setNdviError(true); });
-    return () => controller.abort();
-  }, [lens, ndvi, ndviAttempt]);
-  useEffect(() => {
-    if (lens !== 'twin' || campusLayers) return;
-    const controller = new AbortController();
-    setLayerError(false);
-    void fetchFeed<CampusLayers>('/data/campus-layers.json', controller.signal)
-      .then(data => {
-        if (!data?.meta?.asOf || !Array.isArray(data.parking?.features) || !Array.isArray(data.paths?.features)) {
-          throw new Error('Invalid campus layers');
-        }
-        if (!controller.signal.aborted) setCampusLayers(data);
-      })
-      .catch(() => { if (!controller.signal.aborted) setLayerError(true); });
-    return () => controller.abort();
-  }, [lens, campusLayers, layerAttempt]);
   const selectNbs = (id: string) => {
     setSelectedBuildingId(null);
     setSelectedNbsId(id);
@@ -1049,8 +1018,6 @@ export function App() {
       const forecastMeta = hourly.length ? j.forecastMeta : { ...j.forecastMeta, tier: 'unavailable' as const };
       return { ...j, forecastMeta, hourly, slots: Array.isArray(j.slots) ? j.slots : [] };
     }, j => { setToday(j); setTodayErr(false); }, () => setTodayErr(true));
-    fetch('/data/campus.json').then(r => r.json() as Promise<CampusData>).then(setCampus).catch(() => {});
-    fetch('/data/solar.json').then(r => r.json()).then(setSolar).catch(() => {});
     return stopToday;
   }, []);
 
@@ -1247,6 +1214,7 @@ export function App() {
           </div>
         </div>
 
+        {campusSnapshot.error && <SnapshotNotice message={['Campus map records unavailable.', '校園圖資暫時無法載入。']} retry={campusSnapshot.retry} l={l} />}
         {query.trim() && campus && !searchHits.length && (
           <p className="note" role="status">{l === 'en' ? 'No mapped building matches.' : '找不到符合的地圖建物。'}</p>
         )}
@@ -1301,18 +1269,20 @@ export function App() {
         {lens === 'today' && (
           <TodayLens t={today} err={todayErr} campus={campus} live={live} news={news} onSelectBuilding={focusBuilding} l={l} />
         )}
-        {lens === 'twin' && ndviError && (
+        {lens === 'twin' && ndviSnapshot.error && (
           <div className="feed-notice">
             <p role="status">{l === 'en' ? 'Satellite comparison unavailable.' : '衛星影像比較暫時無法載入。'}</p>
-            <button onClick={() => setNdviAttempt(n => n + 1)}>{l === 'en' ? 'Retry' : '重試'}</button>
+            <button onClick={ndviSnapshot.retry}>{l === 'en' ? 'Retry' : '重試'}</button>
           </div>
         )}
+        {lens === 'twin' && ecoSnapshot.error && <SnapshotNotice message={['Water and wildlife records unavailable.', '水系與物種紀錄暫時無法載入。']} retry={ecoSnapshot.retry} l={l} />}
+        {lens === 'twin' && nbsSnapshot.error && <SnapshotNotice message={['Nature-based solutions survey unavailable.', '自然解方調查暫時無法載入。']} retry={nbsSnapshot.retry} l={l} />}
         {lens === 'twin' && (
           <TwinLens
             eco={eco}
             campusLayers={campusLayers}
-            layerError={layerError}
-            onRetryLayers={() => setLayerAttempt(n => n + 1)}
+            layerError={campusLayerSnapshot.error}
+            onRetryLayers={campusLayerSnapshot.retry}
             ndvi={ndvi}
             vegetationView={vegetationView}
             onVegetationView={setVegetationView}
@@ -1338,6 +1308,7 @@ export function App() {
         {lens === 'find' && (
           <FindLens
             dir={dir} status={dirStatus}
+            hasFootprint={id => campus?.buildings.features.some(f => f.properties.id === id) === true}
             onRetry={() => { setDirStatus('retrying'); setDirAttempt(n => n + 1); }}
             onFocusBuilding={(id, trigger) => { focusBuilding(id); showMap(trigger); }}
             l={l}
@@ -1346,7 +1317,9 @@ export function App() {
         {lens === 'power' && (
           <PowerLens
             today={today}
-            solar={solar}
+            solar={solarSnapshot.data}
+            solarError={solarSnapshot.error}
+            retrySolar={solarSnapshot.retry}
             portfolioIds={portfolioIds}
             onTogglePortfolio={togglePortfolio}
             onSetPortfolio={ids => setPortfolioIds(new Set(ids))}

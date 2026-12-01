@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import worker from '../worker/index';
+import { VDS } from '../src/shared/live';
 import type { Today } from '../src/shared/today';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -29,8 +30,9 @@ it('serves schedules when upstream weather and air responses are malformed', asy
 
 it('reports live vs degraded operational loops on /api/health', async () => {
   const freshIso = new Date().toISOString();
-  const kvStore: Record<string, string | null> = {
-    road: JSON.stringify([{ id: 'VD-1', at: freshIso, speed: 92, vph: 2000 }]),
+  const kvStore: Record<string, unknown> = {
+    road: JSON.stringify([{ id: VDS[0].id, at: freshIso, speed: 92, vph: 2000 }]),
+    zhongli_aqi_v1: { observation: { aqi: 45, publishedAt: freshIso }, lastAttemptAt: freshIso, lastSuccessAt: freshIso, outcome: 'ok' },
     road_err: '2026-11-23T00:00:00.000Z 522',
     news_db: JSON.stringify({ updatedAt: freshIso, items: [{ id: 'a' }, { id: 'b' }] }),
   };
@@ -43,9 +45,14 @@ it('reports live vs degraded operational loops on /api/health', async () => {
 
   expect(res.status).toBe(200);
   expect(body.status).toBe('ok');
-  expect(body.loops.road).toMatchObject({ tier: 'live', detectors: 1 });
+  expect(body.loops.road).toMatchObject({ tier: 'live', detectors: 1, lastEdgeFailureAt: '2026-11-23T00:00:00.000Z' });
   expect(body.loops.news).toMatchObject({ tier: 'live', articles: 2 });
   expect(res.headers.get('cache-control')).toBe('no-store');
+  delete kvStore.zhongli_aqi_v1;
+  const degraded = await worker.fetch(new Request('https://ncu.example/api/health'), env, ctx);
+  await expect(degraded.json()).resolves.toMatchObject({
+    status: 'degraded', loops: { road: { tier: 'live' }, news: { tier: 'live' }, aqi: { tier: 'unavailable' } },
+  });
 });
 
 it('keeps the last successful news snapshot through an upstream outage', async () => {
@@ -87,7 +94,7 @@ it('keeps corrupt KV and future detector timestamps out of live readings', async
   const future = new Date(Date.now() + 60 * 60e3).toISOString();
   const results = [
     ['{bad snapshot', 'unavailable', null],
-    [JSON.stringify([{ id: 'bad', at: future }, { id: 'previous', at: previous }]), 'stale', previous],
+    [JSON.stringify([{ id: VDS[0].id, at: future, speed: 90, vph: 300 }, { id: VDS[0].id, at: previous, speed: 85, vph: 550 }]), 'stale', previous],
   ] as const;
   for (const [road, tier, asOf] of results) {
     const env = { LIVE: { get: vi.fn(async (key: string) => key === 'road' ? road : '{broken') } } as unknown as Parameters<typeof worker.fetch>[1];
@@ -133,4 +140,22 @@ it('keeps the internal cache and browser cache policies distinct across a bucket
   const next = await worker.fetch(req, env, ctx);
   expect(cache.put.mock.calls[1][0].url).not.toBe(cache.put.mock.calls[0][0].url);
   await expect(next.json()).resolves.toMatchObject({ now: '2026-12-01T08:20:01.000Z' });
+});
+
+
+it('keeps sourced detector coordinates and omits unknown or malformed detector data', async () => {
+  const now = new Date().toISOString();
+  const rows = [
+    { id: VDS[0].id, at: now, speed: 89, vph: 300, lon: 0, lat: 0 },
+    { id: VDS[1].id, at: now, speed: '?', vph: 400 },
+    { id: 'new-unverified-location', at: now, speed: 30, vph: 150 },
+  ];
+  const env = {
+    LIVE: { get: vi.fn(async (key: string) => key === 'road' ? JSON.stringify(rows) : null) },
+  } as unknown as Parameters<typeof worker.fetch>[1];
+  const ctx = { waitUntil: vi.fn() } as unknown as ExecutionContext;
+  const live = await worker.fetch(new Request('https://ncu.example/api/live'), env, ctx);
+  await expect(live.json()).resolves.toMatchObject({
+    road: { data: [{ ...VDS[0], at: now, speed: 89, vph: 300 }] },
+  });
 });

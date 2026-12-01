@@ -15,10 +15,11 @@ const WORDS: Record<string, string> = {
 const ORDER = ['safety', 'academic', 'admin', 'research', 'housing', 'facility'];
 const UNIT: Record<string, [string, string]> = { seats: ['seats', '席'], beds: ['beds', '床'], spaces: ['spaces', '格'] };
 
-export function FindLens({ dir, status, onRetry, onFocusBuilding, l }: {
+export function FindLens({ dir, status, onRetry, onFocusBuilding, hasFootprint, l }: {
   dir: Directory | null;
   status: 'loading' | 'error' | 'retrying';
   onRetry: () => void;
+  hasFootprint: (id: string) => boolean;
   onFocusBuilding: (id: string, trigger: HTMLButtonElement) => void;
   l: L;
 }) {
@@ -85,7 +86,7 @@ export function FindLens({ dir, status, onRetry, onFocusBuilding, l }: {
                     {tels.length === 1 && <a href={tels[0].href}>{l === 'en' ? (e.phone ?? '').replace(/分機\s*/g, 'ext. ') : e.phone}</a>}
                     {tels.length > 1 && tels.map(t => <a key={t.href} href={t.href}>{l === 'en' ? t.label.replace(/分機\s*/g, 'ext. ') : t.label}</a>)}
                     {!tels.length && e.phone && <span>{l === 'en' ? e.phone.replace(/分機\s*/g, 'ext. ') : e.phone}</span>}
-                    {e.osm && <button onClick={event => onFocusBuilding(e.osm!, event.currentTarget)}>{l === 'en' ? 'Map' : '地圖'} ›</button>}
+                    {e.osm && hasFootprint(e.osm) && <button onClick={event => onFocusBuilding(e.osm!, event.currentTarget)}>{l === 'en' ? 'Map' : '地圖'} ›</button>}
                   </span>
                 </li>
               );
