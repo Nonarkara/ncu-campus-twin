@@ -143,7 +143,7 @@ export function IslandChart({ sim, l }: { sim: IslandSimulation; l: 'en' | 'zh' 
             y={padT + plotH - bh}
             width={bw}
             height={bh}
-            fill="var(--line-hi)"
+            fill="var(--chart-bar)"
           />
         );
       })}

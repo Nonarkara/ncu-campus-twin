@@ -1,7 +1,8 @@
 // Twin lens: what the campus holds and what flows through it — green cover, water, wildlife, docks, roads, built volume.
 // Every row carries its source, tier and age; a feed that fails renders no row.
 import { STUDENT_HEIGHT, STUDENT_LIMIT, WALK_SPEED, type CampusLayers } from './shared/campus-layers';
-import { Fragment } from 'react';
+import { Fragment, useMemo } from 'react';
+import { repeatedVegetationAreas } from './shared/vegetation';
 import type { Meta } from './shared/today';
 import type { Live } from './shared/live';
 import { SLOW_KMH, DOCK_EN } from './shared/live';
@@ -65,7 +66,7 @@ type Variation = 'higher' | 'lower' | 'other';
 type CellCounts = { comparable: number; higher: number; lower: number; other: number };
 export type VegetationView = 'latest' | 'repeat';
 export interface Ndvi {
-  meta: Meta & { scenes: { id: string; date: string; sourceUrl?: string }[]; repeatScene?: { id: string; date: string; sourceUrl?: string }; threshold?: number };
+  meta: Meta & { scenes: { id: string; date: string; sourceUrl?: string }[]; repeatScene?: { id: string; date: string; sourceUrl?: string }; threshold?: number; resolutionM?: number };
   green_share_now: number;
   green_share_prev: number;
   cells_in_campus: number;
@@ -75,16 +76,18 @@ export interface Ndvi {
   grid: FeatureCollection<Polygon, { v: number; p: number; d: number; shift?: Variation; repeated?: Variation | null }>;
 }
 
-export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, vegetationView, onVegetationView, live, campus, dir, nbs, selectedNbsId, onSelectNbs, layers, onToggle, onFocusCoord, l }: {
+export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, vegetationView, onVegetationView, live, campus, dir, nbs, selectedNbsId, onSelectNbs, layers, onFocusCoord, onShowMap, l }: {
   campusLayers: CampusLayers | null; layerError: boolean; onRetryLayers: () => void;
   eco: Eco | null; ndvi: Ndvi | null; vegetationView: VegetationView; onVegetationView: (view: VegetationView) => void;
   live: Live | null; campus: CampusData | null; dir: Directory | null;
   nbs: NbsDataset | null; selectedNbsId: string | null; onSelectNbs: (id: string) => void;
-  layers: Set<Layer>; onToggle: (k: Layer, trigger: HTMLButtonElement) => void; onFocusCoord?: (coord: [number, number]) => void; l: L;
+  layers: Set<Layer>; onFocusCoord?: (coord: [number, number], trigger?: HTMLButtonElement) => void; onShowMap: (trigger: HTMLButtonElement) => void; l: L;
 }) {
   const delta = ndvi ? Math.round((ndvi.green_share_now - ndvi.green_share_prev) * 10) / 10 : null;
   const ndviShift = ndvi?.[vegetationView];
   const repeatScene = ndvi?.meta.repeatScene;
+  const inspectionAreas = useMemo(() => repeatScene && ndvi?.meta.resolutionM === 20
+    ? repeatedVegetationAreas(ndvi.grid.features).slice(0, 3) : [], [ndvi, repeatScene]);
   const blds = campus?.buildings.features ?? [];
   const measured = blds.filter(b => b.properties.height_tier === 'observed').length;
   const modeledH = blds.filter(b => b.properties.height_tier === 'modeled').length;
@@ -109,7 +112,7 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, v
           <b>{ndvi.green_share_now}<small>%</small></b>
           <p>
             {l === 'en' ? 'of compared cells meet the vegetation threshold, ' : '有效網格達植被門檻，'}
-            <span className={delta !== null && delta <= -2 ? 'act' : ''}>
+            <span className={delta !== null && delta <= -2 ? 'observed-loss' : ''}>
               {delta !== null && (delta > 0 ? '+' : '')}{delta}{' '}
               {l === 'en'
                 ? <>pts vs <span className="nb">{ndvi.meta.scenes[1].date}</span></>
@@ -120,11 +123,6 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, v
         </div>
       )}
 
-      <div className="chips" role="group" aria-label={l === 'en' ? 'Map layers' : '圖層'}>
-        {LAYERS.map(x => (
-          <button key={x.k} aria-pressed={layers.has(x.k)} onClick={e => onToggle(x.k, e.currentTarget)}>{pick(x.t, l)}</button>
-        ))}
-      </div>
       {layerError && (
         <div className="feed-notice">
           <p role="status">{l === 'en' ? 'Student paths and parking unavailable.' : '學生路徑與停車圖層暫時無法載入。'}</p>
@@ -165,7 +163,25 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, v
           </p>
         </div>
       )}
-      <a className="tomap" href="#map">{l === 'en' ? 'Show campus map ↓' : '查看校園地圖 ↓'}</a>
+      {vegetationView === 'repeat' && layers.has('green') && inspectionAreas.length > 0 && (
+        <section aria-label={l === 'en' ? 'Vegetation field checks' : '植被現勘'}>
+          <h2 className="h">{l === 'en' ? 'Field checks · repeated decline' : '現勘重點・重複下降'}</h2>
+          <ul className="steady inspection-areas">
+            {inspectionAreas.map(area => (
+              <li key={area.coord.join(',')}>
+                <span>{l === 'en'
+                  ? `${area.cellCount} adjacent cells · ~${n0(area.cellCount * 400)} m² of grid`
+                  : `${area.cellCount} 個相鄰網格・約 ${n0(area.cellCount * 400)} 平方公尺`}</span>
+                <button className="inline-jump" onClick={event => onFocusCoord?.(area.coord, event.currentTarget)}>
+                  {l === 'en' ? 'Locate' : '定位'} ›
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="meta">{l === 'en' ? 'Vegetation signal declined in both passes. Check the cause on site.' : '兩次影像皆顯示植被訊號下降，成因需現地查證。'}</p>
+        </section>
+      )}
+      <button className="tomap" onClick={e => onShowMap(e.currentTarget)}>{l === 'en' ? '↑ Back to map' : '↑ 返回地圖'}</button>
 
       {(main.length > 0 || exits.length > 0 || (live && live.docks.data.length > 0)) && live && (
         <>
@@ -179,7 +195,7 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, v
                     <Fragment key={f.id}>
                       {i > 0 && ' · '}
                       <button className={`inline-jump ${f.speed !== null && f.speed < SLOW_KMH ? 'act' : ''}`}
-                        onClick={() => onFocusCoord?.([f.lon, f.lat])}>
+                        onClick={e => onFocusCoord?.([f.lon, f.lat], e.currentTarget)}>
                         {f.dir === 'S' ? (l === 'en' ? 'S ' : '南 ') : (l === 'en' ? 'N ' : '北 ')}{f.speed ?? '—'}
                       </button>
                     </Fragment>
@@ -195,7 +211,7 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, v
                   {exits.map((f, i) => (
                     <Fragment key={f.id}>
                       {i > 0 && ' + '}
-                      <button className="inline-jump" onClick={() => onFocusCoord?.([f.lon, f.lat])}>
+                      <button className="inline-jump" onClick={e => onFocusCoord?.([f.lon, f.lat], e.currentTarget)}>
                         {n0(Math.round(f.vph / 60))}
                       </button>
                     </Fragment>
@@ -211,7 +227,7 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, v
                   {live.docks.data.map((d, i) => (
                     <Fragment key={d.id}>
                       {i > 0 && ' · '}
-                      <button className={`inline-jump ${d.bikes <= 2 ? 'act' : ''}`} onClick={() => onFocusCoord?.([d.lon, d.lat])}>
+                      <button className={`inline-jump ${d.bikes <= 2 ? 'act' : ''}`} onClick={e => onFocusCoord?.([d.lon, d.lat], e.currentTarget)}>
                         {l === 'en' ? DOCK_EN[d.id] ?? d.en : d.zh.replace('中央大學', '')} {d.bikes}/{d.capacity}
                       </button>
                     </Fragment>
