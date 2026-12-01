@@ -1092,8 +1092,11 @@ export function App() {
   };
   const returnFromMap = () => {
     const previous = mapReturn.current;
-    if (previous?.isConnected && previous !== document.body) previous.focus();
-    else document.getElementById(`lens-tab-${lens}`)?.focus();
+    const target = previous?.isConnected && previous !== document.body
+      ? previous
+      : document.getElementById(`lens-tab-${lens}`);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
     mapReturn.current = null;
     setHasMapReturn(false);
   };
