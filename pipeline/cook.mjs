@@ -47,7 +47,7 @@ const buildings = all.filter(e => inCampus(centroid(e.geometry))).map(e => {
     type: 'Feature',
     properties: {
       id: `way/${e.id}`, name: e.tags.name ?? null, name_en: e.tags['name:en'] ?? null, kind: e.tags.building,
-      area_m2: Math.round(area), levels, height_m: levels ? +(levels * SOLAR.storeyM).toFixed(1) : null,
+      area_m2: Math.round(area), levels, height_m: null,
       kwp: s.kwp, kwh_yr: Math.round(s.kwp * ghiYear * SOLAR.pr),
     },
     geometry: { type: 'Polygon', coordinates: [coords] },

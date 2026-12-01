@@ -143,7 +143,7 @@ export function IslandChart({ sim, l }: { sim: IslandSimulation; l: 'en' | 'zh' 
             y={padT + plotH - bh}
             width={bw}
             height={bh}
-            fill="var(--line-hi)"
+            fill="var(--chart-bar)"
           />
         );
       })}
@@ -177,60 +177,45 @@ export function HeadwayStrip({
   tracks: { label: string; times: string[]; highlight?: boolean }[];
   l: 'en' | 'zh';
 }) {
-  // Only render tracks that have times (compress empty ones)
-  const activeTracks = tracks.filter(tr => tr.times.length > 0);
-  const W = 368, rowH = 14, padL = 50, padR = 8, padT = 4, padB = 15;
-  const H = padT + activeTracks.length * rowH + padB;
-  const startMin = 6 * 60;  // 06:00
-  const endMin = 22 * 60;   // 22:00
-  const plotW = W - padL - padR;
-
-  const toMin = (hm: string) => {
-    const [h, m] = hm.split(':').map(Number);
-    return h * 60 + m;
+  const activeTracks = tracks.filter(track => track.times.length > 0);
+  const ticks = ['06', '10', '14', '18', '22'];
+  const width = 320;
+  const start = 6 * 60;
+  const end = 22 * 60;
+  const toMinutes = (value: string) => {
+    const [hour, minute] = value.split(':').map(Number);
+    return hour * 60 + minute;
   };
-  const xOf = (hm: string) => {
-    const clamped = Math.max(startMin, Math.min(endMin, toMin(hm)));
-    return padL + ((clamped - startMin) / (endMin - startMin)) * plotW;
-  };
-  const nowMin = toMin(nowHm);
-  const nowInRange = nowMin >= startMin && nowMin <= endMin;
+  const xOf = (minute: number) => Math.max(1, Math.min(width - 1, (minute - start) / (end - start) * width));
+  const now = toMinutes(nowHm);
 
   return (
-    <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={l === 'en' ? 'Daily bus departure schedule 06:00 to 22:00' : '每日公車班次分布 06:00–22:00'}>
-      {activeTracks.map((tr, r) => {
-        const y = padT + r * rowH + rowH / 2;
-        return (
-          <g key={tr.label}>
-            <text x={padL - 4} y={y + 2.5} textAnchor="end" className="ax">{tr.label}</text>
-            <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="var(--line)" strokeWidth="0.5" />
-            {tr.times.map((tm, i) => {
-              const past = toMin(tm) < nowMin;
-              return (
-                <rect
-                  key={`${tm}-${i}`}
-                  x={xOf(tm) - 1}
-                  y={y - (tr.highlight ? 4 : 3)}
-                  width={tr.highlight ? 3 : 2}
-                  height={tr.highlight ? 8 : 6}
-                  fill={past ? 'var(--chart-past)' : tr.highlight ? 'var(--amber)' : 'var(--ink)'}
-                />
-              );
+    <div className="headway" role="img" aria-label={l === 'en' ? 'Daily bus departure schedule 06:00 to 22:00' : '每日公車班次分布 06:00–22:00'}>
+      {activeTracks.map(track => (
+        <div key={track.label} className="headway-row">
+          <span>{track.label}</span>
+          <svg viewBox={`0 0 ${width} 14`} preserveAspectRatio="none" aria-hidden="true">
+            <line x1="0" y1="7" x2={width} y2="7" stroke="var(--line-hi)" />
+            {track.times.map((time, i) => {
+              const minute = toMinutes(time);
+              const x = xOf(minute);
+              return <line key={`${time}-${i}`} x1={x} y1={track.highlight ? 2 : 3}
+                x2={x} y2={track.highlight ? 12 : 11} strokeWidth={track.highlight ? 2 : 1.5}
+                stroke={minute < now ? 'var(--chart-past)' : track.highlight ? 'var(--amber)' : 'var(--ink)'} />;
             })}
-          </g>
-        );
-      })}
-
-      {nowInRange && (
-        <line x1={xOf(nowHm)} y1={padT - 2} x2={xOf(nowHm)} y2={H - padB + 2} stroke="var(--amber)" strokeWidth="1" />
-      )}
-
-      {['06:00', '10:00', '14:00', '18:00', '22:00'].map((tm, idx) => (
-        <text key={tm} x={xOf(tm)} y={H - 4} textAnchor={idx === 0 ? 'start' : idx === 4 ? 'end' : 'middle'} className="ax">
-          {tm.slice(0, 2)}h
-        </text>
+            {now >= start && now <= end && (
+              <line x1={xOf(now)} x2={xOf(now)} y1="0" y2="14" stroke="var(--amber)" />
+            )}
+          </svg>
+        </div>
       ))}
-    </svg>
+      <div className="headway-row">
+        <span aria-hidden="true" />
+        <div className="headway-axis">
+          {ticks.map((label, index) => <span key={label} style={{ left: `${index * 25}%` }}>{label}h</span>)}
+        </div>
+      </div>
+    </div>
   );
 }
 

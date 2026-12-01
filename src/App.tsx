@@ -26,7 +26,7 @@ import {
 } from './shared/campus';
 import timetable from '../data/timetable.json';
 import serviceCalendar from '../data/service-calendar.json';
-import { TwinLens, type Layer, type VegetationView } from './TwinLens';
+import { LAYERS, TwinLens, type Layer, type VegetationView } from './TwinLens';
 import { FindLens } from './FindLens';
 import { isDirectory, type Directory } from './shared/directory';
 import type { Lens } from './CampusMap';
@@ -176,21 +176,22 @@ function BuildingInspector({
           <dt>{l === 'en' ? 'Footprint / height' : '投影面積／高度'}</dt>
           <dd>
             {p.area_m2.toLocaleString()} m² ·{' '}
-            {p.height_m !== null
+            {p.height_tier === 'observed' && p.height_m !== null
               ? <>
                   {p.height_m} m{p.levels ? ` (${p.levels}F)` : ''}
                   <small>
-                    {p.height_tier === 'observed'
-                      ? (l === 'en' ? 'NLSC LiDAR' : '國土測繪光達')
-                        + (p.height_mdate ? ` · ${p.height_mdate.slice(0, 4)}-${p.height_mdate.slice(4)}` : '')
-                        + ((p.nlsc_n ?? 0) > 0
-                          ? (l === 'en' ? ` · ${p.nlsc_n} roof ${p.nlsc_n === 1 ? 'section' : 'sections'}` : `・${p.nlsc_n} 個屋頂分區`)
-                            + ((p.nlsc_n ?? 0) > 1 ? ` · ${p.nlsc_min}–${p.height_m} m` : '')
-                          : '')
-                      : (l === 'en' ? 'OSM floors × 3.5 m (modeled)' : 'OSM 樓層 × 3.5 m（模式）')}
+                    {l === 'en' ? 'NLSC LiDAR' : '國土測繪光達'}
+                    {p.height_mdate && ` · ${p.height_mdate.slice(0, 4)}-${p.height_mdate.slice(4)}`}
+                    {!!p.nlsc_n && <>
+                      {l === 'en' ? ` · ${p.nlsc_n} roof ${p.nlsc_n === 1 ? 'section' : 'sections'}` : `・${p.nlsc_n} 個屋頂分區`}
+                      {p.nlsc_n > 1 && ` · ${p.nlsc_min}–${p.height_m} m`}
+                    </>}
                   </small>
                 </>
-              : (l === 'en' ? 'height unknown (drawn flat)' : '無實測高度（維持平面）')}
+              : <>
+                {l === 'en' ? 'height unknown (drawn flat)' : '無實測高度（維持平面）'}
+                {p.levels && <small>{l === 'en' ? `${p.levels} floors · OSM` : `${p.levels} 層・OSM`}</small>}
+              </>}
             {identity && <small>
               <a href={CAMPUS_MAP_SOURCE.sourceUrl} target="_blank" rel="noopener noreferrer">
                 {l === 'en' ? 'NCU campus map' : '中大校園圖'} · {identity.grid} #{identity.number}{identity.code && ` · ${identity.code}`}
@@ -787,6 +788,20 @@ function MoveLens({
         </p>
       </div>
 
+      <h2 className="h">{l === 'en' ? 'On-campus stops (300 m radius)' : '校內公車站（顯示 300 m 半徑）'}</h2>
+      <div className="stops-grid">
+        {ON_CAMPUS_STOPS.map(name => (
+          <button
+            key={name}
+            className="stop-btn"
+            aria-pressed={selectedStopName === name}
+            onClick={e => onSelectStop(name, e.currentTarget)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+
       {needTransfer && (
         <div className="advice">
           <strong>
@@ -813,20 +828,6 @@ function MoveLens({
         </div>
         <HeadwayStrip nowHm={hm} tracks={tracks} l={l} />
       </div>}
-
-      <h2 className="h">{l === 'en' ? 'On-campus stops (300 m radius)' : '校內公車站（顯示 300 m 半徑）'}</h2>
-      <div className="stops-grid">
-        {ON_CAMPUS_STOPS.map(name => (
-          <button
-            key={name}
-            className="stop-btn"
-            aria-pressed={selectedStopName === name}
-            onClick={e => onSelectStop(name, e.currentTarget)}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
 
       <ul className="steady">
         {block('toTaipei', ['9025A → Taipei, at NCU stop', '9025A 往臺北，中大站約'])}
@@ -1040,7 +1041,6 @@ export function App() {
     inspectFromMap.current = false;
     revealInspector();
   }, [selectedBuildingId]);
-  const shownForLayers = useRef(false); // first layer toggle on phone reveals the map once, later ones don't yank the page
   const mapReturn = useRef<HTMLElement | null>(null);
   const [hasMapReturn, setHasMapReturn] = useState(false);
   useEffect(() => {
@@ -1143,6 +1143,15 @@ export function App() {
           />
         </Suspense>
       </MapBoundary>
+      {lens === 'twin' && (
+        <div className="chips" role="group" aria-label={l === 'en' ? 'Map layers' : '圖層'}>
+          {LAYERS.map(layer => (
+            <button key={layer.k} aria-pressed={layers.has(layer.k)} onClick={() => toggleLayer(layer.k)}>
+              {pick(layer.t, l)}
+            </button>
+          ))}
+        </div>
+      )}
       {hasMapReturn && <button className="map-return" onClick={returnFromMap}>
         {l === 'en' ? 'Back to campus details' : '返回校園資訊'}
       </button>}
@@ -1293,15 +1302,8 @@ export function App() {
             selectedNbsId={selectedNbsId}
             onSelectNbs={selectNbs}
             layers={layers}
-            onToggle={(k, trigger) => {
-              toggleLayer(k);
-              const newOverlay = k === 'students' || k === 'parking';
-              if (newOverlay ? !layers.has(k) && !!campusLayers : !shownForLayers.current) {
-                shownForLayers.current = true;
-                showMap(trigger);
-              }
-            }}
-            onFocusCoord={coord => { setFocusCoord(prev => ({ coord, seq: (prev?.seq ?? 0) + 1 })); showMap(); }}
+            onFocusCoord={(coord, trigger) => { setFocusCoord(prev => ({ coord, seq: (prev?.seq ?? 0) + 1 })); showMap(trigger); }}
+            onShowMap={showMap}
             l={l}
           />
         )}
@@ -1340,7 +1342,7 @@ export function App() {
             l={l}
           />
         )}
-        {mapFirst && (
+        {lens === 'today' && (
           <button className="tomap" onClick={e => showMap(e.currentTarget)}>{l === 'en' ? '↑ Back to map' : '↑ 返回地圖'}</button>
         )}
         </div>

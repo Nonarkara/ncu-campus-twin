@@ -114,6 +114,14 @@ describe('campus spatial anchors', () => {
     expect(minutesUntil('11:45', '12:13')).toBe(28);
   });
 
+  it('keeps footprints flat when only the OSM floor count is available', () => {
+    const byId = new Map(campus.buildings.features.map(f => [f.properties.id, f.properties]));
+    expect(byId.get('way/264560214')).toMatchObject({ levels: 8, height_m: null, height_tier: null });
+    expect(byId.get('way/268841451')).toMatchObject({ levels: 3, height_m: null, height_tier: null });
+    expect(campus.buildings.features.filter(f => f.properties.height_m !== null)
+      .every(f => f.properties.height_tier === 'observed')).toBe(true);
+  });
+
   it('NLSC heights come only from blocks inside the footprint, never from a nearby outside block', () => {
     const observed = campus.buildings.features.filter(f => f.properties.height_tier === 'observed');
     expect(observed.length).toBeGreaterThan(0);
