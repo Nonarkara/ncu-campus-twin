@@ -143,7 +143,7 @@ button { cursor: pointer; }
 .hero:has(.act) { border-left-color: var(--amber); }
 .hero b { font-size: var(--t-hero); font-weight: 500; line-height: 1; white-space: nowrap; letter-spacing: -.02em; }
 .hero b.act { color: var(--amber); }
-.hero p { color: var(--ink); font-size: var(--t-body); line-height: 1.38; }
+.hero p { min-width: 0; overflow-wrap: anywhere; color: var(--ink); font-size: var(--t-body); line-height: 1.38; }
 
 .kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); margin: 4px 0 8px; }
 .kpi { background: var(--bg); padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
