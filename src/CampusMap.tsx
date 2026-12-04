@@ -1,10 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
-import type { Ndvi, VegetationView } from './TwinLens';
+import { useSnapshot } from './useSnapshot';
+import { isSurroundingsSnapshot } from './shared/snapshots';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Layer, Ndvi, VegetationView } from './TwinLens';
+import { makeWalkers, walkerFeatures, type CampusLayers, type ParkingKind } from './shared/campus-layers';
 import type { Appearance } from './shared/appearance';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import {
   setWorkerUrl,
   Map as MLMapCtor,
+  LngLatBounds,
+  ScaleControl,
   type Map as MLMap,
   type StyleSpecification,
   type ExpressionSpecification,
@@ -23,37 +28,45 @@ import { DOCK_EN } from './shared/live';
 setWorkerUrl(workerUrl);
 
 export type Lens = 'today' | 'twin' | 'power' | 'move' | 'find';
-export type TwinLayer = 'green' | 'water' | 'bio' | 'flow' | 'b3d' | 'nbs';
 export interface TwinData {
   eco: any;
+  campusLayers: CampusLayers | null;
   ndvi: Ndvi | null;
   vegetationView: VegetationView;
   live: import('./shared/live').Live | null;
   nbs: import('./NbsInspector').NbsDataset | null;
   selectedNbsId: string | null;
   onSelectNbs: (id: string) => void;
-  layers: Set<TwinLayer>;
+  layers: Set<Layer>;
 }
+const PARKING_NAMES: Record<ParkingKind, [string, string]> = {
+  parking: ['Car parking', '汽車停車區'],
+  parking_space: ['Parking space', '車位'],
+  bicycle_parking: ['Bicycle parking', '自行車停車區'],
+  motorcycle_parking: ['Motorcycle parking', '機車停車區'],
+};
 const BOUNDS: [number, number, number, number] = [121.1849, 24.9651, 121.1968, 24.9717]; // OSM relation/18727079 bbox
 // Global style state changes paint expressions without rebuilding the canvas or its sources.
 const tone = (dark: string, light: string): ExpressionSpecification =>
   ['case', ['boolean', ['global-state', 'light'], false], light, dark];
-const GROUND = tone('#0a0e14', '#f7f5ef');
-const INK = tone('#e6edf3', '#202b33');
-const DIM = tone('#9aa7b4', '#505d66');
-const AMBER = tone('#f59e0b', '#a84e00');
-const ink = (opacity: number) => tone(`rgba(230,237,243,${opacity})`, `rgba(26,36,44,${opacity})`);
-const tyrian = (opacity: number) => tone(`rgba(91,160,204,${opacity})`, `rgba(18,53,78,${opacity})`);
-const amber = (opacity: number) => tone(`rgba(245,158,11,${opacity})`, `rgba(168,78,0,${opacity})`);
-const HEIGHT_RAMP = [4, tone('#24384a', '#dce5ec'), 18, tone('#4c7494', '#63849c'), 42, tone('#b6d0e4', '#12354e')] as const;
+const GROUND = tone('#192a2d', '#f9eed7');
+const INK = tone('#f2ece0', '#26383b');
+const DIM = tone('#acc5c2', '#526466');
+const AMBER = tone('#ffc369', '#91420e');
+const ink = (opacity: number) => tone(`rgba(242,236,224,${opacity})`, `rgba(38,56,59,${opacity})`);
+const medici = (opacity: number) => tone(`rgba(118,204,201,${opacity})`, `rgba(32,103,117,${opacity})`);
+const clay = (opacity: number) => tone(`rgba(243,143,107,${opacity})`, `rgba(180,68,39,${opacity})`);
+const isabella = (opacity: number) => tone(`rgba(222,190,118,${opacity})`, `rgba(138,107,49,${opacity})`);
+const amber = (opacity: number) => tone(`rgba(255,195,105,${opacity})`, `rgba(145,66,14,${opacity})`);
+const HEIGHT_RAMP = [4, tone('#355557', '#c5cbc0'), 18, tone('#639d9d', '#57868a'), 42, tone('#b3e0d8', '#23545c')] as const;
 const ndviPaint = (view: VegetationView): ExpressionSpecification => {
   const shift: ExpressionSpecification = view === 'repeat'
     ? ['coalesce', ['get', 'repeated'], 'masked']
     : ['coalesce', ['get', 'shift'], ['case', ['<=', ['get', 'd'], -0.15], 'lower', ['>=', ['get', 'd'], 0.15], 'higher', 'other']];
   // Never smear unchanged cells into a gray graph-paper checkerboard in repeat mode; highlight only verified change.
   const other: ExpressionSpecification = view === 'repeat' ? ink(0)
-    : ['interpolate', ['linear'], ['get', 'v'], 0.1, ink(0), 0.4, tyrian(0.10), 0.8, tyrian(0.28)];
-  return ['match', shift, 'lower', amber(0.68), 'higher', tyrian(0.58), 'masked', ink(0), other];
+    : ['interpolate', ['linear'], ['get', 'v'], 0.1, ink(0), 0.4, medici(0.08), 0.8, medici(0.22)];
+  return ['match', shift, 'lower', clay(0.68), 'higher', medici(0.63), 'masked', ink(0), other];
 };
 
 const EMPTY_FC = { type: 'FeatureCollection' as const, features: [] };
@@ -78,7 +91,7 @@ const style: StyleSpecification = {
       type: 'raster',
       source: 'photo',
       layout: { visibility: 'none' },
-      paint: { 'raster-opacity': 0.85, 'raster-saturation': -0.6 },
+      paint: { 'raster-opacity': 0.85, 'raster-saturation': -0.25 },
     },
   ],
 };
@@ -93,7 +106,7 @@ interface CampusMapProps {
   portfolioIds: Set<string>;
   selectedStopName: string | null;
   onSelectStop: (name: string | null) => void;
-  focusCoord: { coord: [number, number]; seq: number } | null;
+  focusCoord: { coord: [number, number]; seq: number; stopRadius?: true } | null;
   twin: TwinData;
 }
 
@@ -114,9 +127,16 @@ export function CampusMap({
   const map = useRef<MLMap | null>(null);
   const initialAppearance = useRef(appearance);
   const [ready, setReady] = useState(false);
+  const [startupSlow, setStartupSlow] = useState(false);
+  const [mapAttempt, setMapAttempt] = useState(0);
+  const surroundings = useSnapshot('/data/surroundings.json', isSurroundingsSnapshot);
   const [photo, setPhoto] = useState(false);
   const [showLabels, setShowLabels] = useState(true);
   const [hoverText, setHoverText] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const simSeconds = useRef(0);
+  const walkers = useMemo(() => twin.campusLayers ? makeWalkers(twin.campusLayers.paths) : [], [twin.campusLayers]);
+  const showStudents = lens === 'twin' && twin.layers.has('students');
 
   const onSelectBuildingRef = useRef(onSelectBuilding);
   const onSelectStopRef = useRef(onSelectStop);
@@ -142,18 +162,13 @@ export function CampusMap({
       pitchWithRotate: false,
     });
     m.touchZoomRotate.disableRotation();
+    m.addControl(new ScaleControl({ maxWidth: 90, unit: 'metric' }), 'bottom-left');
     map.current = m;
 
-    let w = el.current!.clientWidth;
-    m.on('resize', () => {
-      const nw = el.current!.clientWidth;
-      if (nw !== w) {
-        w = nw;
-        m.fitBounds(BOUNDS, { padding: 28, animate: false });
-      }
-    });
-
+    const startupDeadline = setTimeout(() => setStartupSlow(true), 12000);
     m.on('load', () => {
+      clearTimeout(startupDeadline);
+      setStartupSlow(false);
       m.addSource('ctx', { type: 'geojson', data: EMPTY_FC });
       m.addSource('sur-bld', { type: 'geojson', data: EMPTY_FC });
       m.addSource('sur-roads', { type: 'geojson', data: EMPTY_FC });
@@ -167,9 +182,9 @@ export function CampusMap({
       m.addSource('catchment', { type: 'geojson', data: EMPTY_FC });
 
       // Wider Zhongli / Freeway 1 urban fabric (surrounding buildings, waterways, arterial hierarchy)
-      m.addLayer({ id: 'sur-waters', type: 'line', source: 'sur-waters', paint: { 'line-color': ink(0.16), 'line-width': ['match', ['get', 'k'], 'river', 2.5, 'canal', 1.5, 1] } });
-      m.addLayer({ id: 'sur-bld', type: 'fill', source: 'sur-bld', paint: { 'fill-color': ink(0.055) } });
-      m.addLayer({ id: 'sur-bld-line', type: 'line', source: 'sur-bld', paint: { 'line-color': ink(0.12), 'line-width': 0.5 } });
+      m.addLayer({ id: 'sur-waters', type: 'line', source: 'sur-waters', paint: { 'line-color': medici(0.62), 'line-width': ['match', ['get', 'k'], 'river', 2.5, 'canal', 1.5, 1] } });
+      m.addLayer({ id: 'sur-bld', type: 'fill', source: 'sur-bld', paint: { 'fill-color': isabella(0.15) } });
+      m.addLayer({ id: 'sur-bld-line', type: 'line', source: 'sur-bld', paint: { 'line-color': isabella(0.25), 'line-width': 0.5 } });
       m.addLayer({ id: 'sur-roads-casing', type: 'line', source: 'sur-roads', filter: ['==', ['get', 'k'], 'motorway'],
         paint: { 'line-color': GROUND, 'line-width': 5.5 } });
       m.addLayer({
@@ -177,13 +192,13 @@ export function CampusMap({
         type: 'line',
         source: 'sur-roads',
         paint: {
-          'line-color': ['match', ['get', 'k'], 'motorway', ink(0.52), ['motorway_link', 'trunk', 'primary'], ink(0.38), 'secondary', ink(0.30), ink(0.24)],
+          'line-color': ['match', ['get', 'k'], 'motorway', isabella(0.91), ['motorway_link', 'trunk', 'primary'], isabella(0.66), 'secondary', isabella(0.55), isabella(0.40)],
           'line-width': ['match', ['get', 'k'], 'motorway', 3.2, ['trunk', 'primary'], 2.4, 'motorway_link', 2.0, 'secondary', 1.8, 1.2],
         },
       });
 
-      m.addLayer({ id: 'water', type: 'fill', source: 'ctx', filter: ['==', ['get', 'k'], 'water'], paint: { 'fill-color': ink(0.08) } });
-      m.addLayer({ id: 'pitch', type: 'line', source: 'ctx', filter: ['in', ['get', 'k'], ['literal', ['pitch', 'track', 'park']]], paint: { 'line-color': ink(0.13), 'line-width': 1 } });
+      m.addLayer({ id: 'water', type: 'fill', source: 'ctx', filter: ['==', ['get', 'k'], 'water'], paint: { 'fill-color': medici(0.28) } });
+      m.addLayer({ id: 'pitch', type: 'line', source: 'ctx', filter: ['in', ['get', 'k'], ['literal', ['pitch', 'track', 'park']]], paint: { 'line-color': medici(0.45), 'line-width': 1 } });
       m.addLayer({
         id: 'roads',
         type: 'line',
@@ -198,7 +213,7 @@ export function CampusMap({
         id: 'campus',
         type: 'line',
         source: 'campus',
-        paint: { 'line-color': ink(0.55), 'line-width': 1, 'line-dasharray': [3, 2] },
+        paint: { 'line-color': medici(0.90), 'line-width': 1.4, 'line-dasharray': [3, 2] },
       });
 
       // 300 m bus stop catchment (Move lens)
@@ -216,13 +231,13 @@ export function CampusMap({
       });
 
       // Twin lens: Sentinel-2 NDVI grid, water network, wildlife pins, live docks, detectors, and NbS field dots
-      for (const id of ['ndvi', 'water', 'bio', 'docks', 'vd', 'nbs']) m.addSource(id, { type: 'geojson', data: EMPTY_FC });
+      for (const id of ['ndvi', 'water', 'bio', 'docks', 'vd', 'nbs', 'students', 'parking']) m.addSource(id, { type: 'geojson', data: EMPTY_FC });
       m.addLayer({ id: 'ndvi', type: 'fill', source: 'ndvi', layout: { visibility: 'none' }, paint: {
-        'fill-color': ndviPaint('latest') } });
+        'fill-color': ndviPaint('latest'), 'fill-antialias': false } });
       m.addLayer({ id: 'water-area', type: 'fill', source: 'water', filter: ['==', ['geometry-type'], 'Polygon'], layout: { visibility: 'none' },
-        paint: { 'fill-color': tyrian(0.16), 'fill-outline-color': tyrian(0.42) } });
+        paint: { 'fill-color': medici(0.16), 'fill-outline-color': medici(0.42) } });
       m.addLayer({ id: 'water-line', type: 'line', source: 'water', filter: ['==', ['geometry-type'], 'LineString'], layout: { visibility: 'none' },
-        paint: { 'line-color': tyrian(0.62), 'line-width': ['match', ['get', 'k'], 'river', 2.8, 'canal', 1.8, 'stream', 1.4, 1],
+        paint: { 'line-color': medici(0.62), 'line-width': ['match', ['get', 'k'], 'river', 2.8, 'canal', 1.8, 'stream', 1.4, 1],
           'line-dasharray': ['match', ['get', 'k'], ['drain', 'ditch'], ['literal', [2, 1.5]], ['literal', [1, 0]]] } });
 
       m.addLayer({ id: 'bld', type: 'fill', source: 'bld', paint: { 'fill-color': ink(0.14) } });
@@ -236,13 +251,49 @@ export function CampusMap({
         },
       });
 
-      // 3D: NLSC measured heights (BUILD_H) + stated OSM floors extruded; unmeasured buildings stay flat
-      m.addLayer({ id: 'bld-3d', type: 'fill-extrusion', source: 'bld', filter: ['!=', ['get', 'height_m'], null], layout: { visibility: 'none' },
+      // Only the measured NLSC building height is extruded. Floor counts stay as attributes.
+      m.addLayer({ id: 'bld-3d', type: 'fill-extrusion', source: 'bld', filter: ['all', ['==', ['get', 'height_tier'], 'observed'], ['>', ['number', ['get', 'height_m'], 0], 0]], layout: { visibility: 'none' },
         paint: {
           'fill-extrusion-color': ['interpolate', ['linear'], ['get', 'height_m'], ...HEIGHT_RAMP],
           'fill-extrusion-height': ['get', 'height_m'],
           'fill-extrusion-opacity': 0.92,
         } });
+      m.addLayer({
+        id: 'parking-area', type: 'fill', source: 'parking', filter: ['==', ['geometry-type'], 'Polygon'],
+        layout: { visibility: 'none' }, paint: { 'fill-color': ink(0.2) },
+      });
+      m.addLayer({
+        id: 'parking-outline', type: 'line', source: 'parking', filter: ['==', ['geometry-type'], 'Polygon'],
+        layout: { visibility: 'none' }, paint: { 'line-color': INK, 'line-width': 1, 'line-dasharray': [3, 2] },
+      });
+      m.addLayer({
+        id: 'parking-point', type: 'circle', source: 'parking', filter: ['==', ['geometry-type'], 'Point'],
+        layout: { visibility: 'none' },
+        paint: { 'circle-radius': 5, 'circle-color': GROUND, 'circle-stroke-color': INK, 'circle-stroke-width': 1 },
+      });
+      m.addLayer({
+        id: 'parking-label', type: 'symbol', source: 'parking',
+        layout: {
+          visibility: 'none',
+          'text-field': ['match', ['get', 'kind'], 'bicycle_parking', 'B', 'motorcycle_parking', 'M', 'P'],
+          'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-padding': 1,
+        },
+        paint: { 'text-color': INK, 'text-halo-color': GROUND, 'text-halo-width': 2 },
+      });
+      m.addLayer({
+        id: 'student-model', type: 'fill-extrusion', source: 'students', minzoom: 17.7,
+        filter: ['==', ['geometry-type'], 'Polygon'], layout: { visibility: 'none' },
+        paint: {
+          'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'height'],
+          'fill-extrusion-color': INK,
+        },
+      });
+      m.addLayer({
+        id: 'student-location', type: 'circle', source: 'students',
+        filter: ['==', ['geometry-type'], 'Point'], layout: { visibility: 'none' },
+        paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 3, 19, 1.7],
+          'circle-color': INK, 'circle-stroke-color': GROUND, 'circle-stroke-width': 1 },
+      });
       m.addLayer({ id: 'bio', type: 'circle', source: 'bio', layout: { visibility: 'none' },
         paint: { 'circle-radius': 3.5, 'circle-color': GROUND, 'circle-stroke-color': ink(0.9), 'circle-stroke-width': 1.5 } });
       m.addLayer({ id: 'docks', type: 'circle', source: 'docks', layout: { visibility: 'none' },
@@ -333,22 +384,19 @@ export function CampusMap({
         },
       });
 
-      // Load wider Zhongli / Freeway 1 surroundings asynchronously (non-blocking)
-      fetch('/data/surroundings.json')
-        .then(r => r.json())
-        .then((sur: any) => {
-          (m.getSource('sur-bld') as GeoJSONSource | undefined)?.setData(sur.buildings ?? EMPTY_FC);
-          (m.getSource('sur-roads') as GeoJSONSource | undefined)?.setData(sur.roads ?? EMPTY_FC);
-          (m.getSource('sur-waters') as GeoJSONSource | undefined)?.setData(sur.waters ?? EMPTY_FC);
-          (m.getSource('bld-labels') as GeoJSONSource | undefined)?.setData(sur.labels ?? EMPTY_FC);
-        })
-        .catch(() => {});
-
       for (const id of ['docks', 'vd', 'bio']) {
         m.on('mousemove', id, (e: any) => { const f = e.features?.[0]; if (f) setHoverText(JSON.stringify({ kind: id, p: f.properties })); });
         m.on('mouseleave', id, () => setHoverText(null));
         // touch has no hover: a tap shows the same line
         m.on('click', id, (e: any) => { const f = e.features?.[0]; if (f) setHoverText(JSON.stringify({ kind: id, p: f.properties })); });
+      }
+      for (const id of ['parking-area', 'parking-point', 'parking-label']) {
+        const identify = (e: { features?: { properties: unknown }[] }) => {
+          if (e.features?.[0]) setHoverText(JSON.stringify({ kind: 'parking', p: e.features[0].properties }));
+        };
+        m.on('mousemove', id, identify);
+        m.on('click', id, identify);
+        m.on('mouseleave', id, () => setHoverText(null));
       }
       m.on('mouseenter', 'nbs', () => { m.getCanvas().style.cursor = 'pointer'; });
       m.on('mouseleave', 'nbs', () => { m.getCanvas().style.cursor = ''; setHoverText(null); });
@@ -399,8 +447,21 @@ export function CampusMap({
       setReady(true);
     });
 
-    return () => m.remove();
-  }, []);
+    return () => {
+      clearTimeout(startupDeadline);
+      m.remove();
+    };
+  }, [mapAttempt]);
+
+  useEffect(() => {
+    const m = map.current;
+    const data = surroundings.data;
+    if (!m || !ready || !data) return;
+    m.getSource<GeoJSONSource>('sur-bld')?.setData(data.buildings);
+    m.getSource<GeoJSONSource>('sur-roads')?.setData(data.roads);
+    m.getSource<GeoJSONSource>('sur-waters')?.setData(data.waters);
+    m.getSource<GeoJSONSource>('bld-labels')?.setData(data.labels);
+  }, [ready, surroundings.data]);
 
   // Load campus GeoJSON into MapLibre sources once fetched
   useEffect(() => {
@@ -442,9 +503,9 @@ export function CampusMap({
     } else {
       m.setPaintProperty('bld', 'fill-color', [
         'case',
-        isSelected, ink(0.42), // selection is ink; amber stays 'act' (NDVI loss shares this view)
-        isAnchor, ink(0.24),
-        ink(0.13),
+        isSelected, lens === 'twin' ? medici(0.55) : clay(0.74),
+        isAnchor, lens === 'twin' ? medici(0.34) : clay(0.56),
+        lens === 'twin' ? isabella(0.23) : clay(0.36),
       ]);
     }
 
@@ -454,8 +515,8 @@ export function CampusMap({
       'case',
       isSelected, INK,
       isPowerPortfolio, INK,
-      isAnchor, ink(0.7),
-      ink(0.35),
+      isAnchor, lens === 'twin' ? medici(0.72) : clay(0.84),
+      lens === 'twin' ? isabella(0.5) : clay(0.61),
     ] as ExpressionSpecification);
     m.setPaintProperty('bld-line', 'line-width', [
       'case',
@@ -546,6 +607,7 @@ export function CampusMap({
     const set = (id: string, d: any) => (m.getSource(id) as GeoJSONSource | undefined)?.setData(d ?? EMPTY_FC);
     set('ndvi', twin.ndvi?.grid);
     set('water', twin.eco?.water);
+    set('parking', twin.campusLayers?.parking);
     set('bio', twin.eco?.bio.pins);
     set('docks', { type: 'FeatureCollection', features: (twin.live?.docks.data ?? []).map(d => ({ type: 'Feature', properties: d, geometry: { type: 'Point', coordinates: [d.lon, d.lat] } })) });
     set('vd', { type: 'FeatureCollection', features: (twin.live?.road.data ?? []).map(f => ({ type: 'Feature', properties: { ...f, label: f.label.join(' / ') }, geometry: { type: 'Point', coordinates: [f.lon, f.lat] } })) });
@@ -559,7 +621,7 @@ export function CampusMap({
           geometry: { type: 'Point', coordinates: it.coord! },
         })),
     });
-  }, [ready, twin.ndvi, twin.eco, twin.live, twin.nbs]);
+  }, [ready, twin.ndvi, twin.eco, twin.live, twin.nbs, twin.campusLayers]);
 
   useEffect(() => {
     if (ready) map.current?.setPaintProperty('ndvi', 'fill-color', ndviPaint(twin.vegetationView));
@@ -569,13 +631,15 @@ export function CampusMap({
   useEffect(() => {
     const m = map.current;
     if (!m || !ready) return;
-    const on = (k: TwinLayer) => lens === 'twin' && twin.layers.has(k);
+    const on = (k: Layer) => lens === 'twin' && twin.layers.has(k);
     const vis = (id: string, v: boolean) => m.setLayoutProperty(id, 'visibility', v ? 'visible' : 'none');
     vis('ndvi', on('green'));
     vis('water-area', on('water')); vis('water-line', on('water'));
     vis('bio', on('bio'));
     vis('docks', on('flow')); vis('vd', on('flow'));
     vis('nbs', on('nbs'));
+    for (const id of ['parking-area', 'parking-outline', 'parking-point', 'parking-label']) vis(id, on('parking'));
+    vis('student-model', on('students')); vis('student-location', on('students'));
     vis('bld-3d', on('b3d'));
     if (m.getLayer('nbs')) {
       const selNbs: ExpressionSpecification = twin.selectedNbsId ? ['==', ['get', 'id'], twin.selectedNbsId] : ['==', ['get', 'id'], '__none__'];
@@ -593,11 +657,37 @@ export function CampusMap({
     }
   }, [lens, ready, twin.layers, twin.selectedNbsId]);
 
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !ready || !showStudents) return;
+    const source = m.getSource<GeoJSONSource>('students');
+    if (!source) return;
+    const draw = () => source.setData(walkerFeatures(walkers, simSeconds.current));
+    draw();
+    if (!playing || !walkers.length) return;
+    let last = performance.now();
+    const timer = setInterval(() => {
+      const now = performance.now();
+      const step = (now - last) / 1000;
+      last = now;
+      if (document.hidden || m.isMoving()) return;
+      simSeconds.current += Math.min(0.25, step);
+      draw();
+    }, 100);
+    return () => clearInterval(timer);
+  }, [ready, showStudents, walkers, playing]);
+
   // Smoothly focus on selected building or stop (respects reduced motion)
   useEffect(() => {
     const m = map.current;
     if (!m || !ready || !focusCoord) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (focusCoord.stopRadius) {
+      const bounds = new LngLatBounds();
+      for (const [lon, lat] of circlePolygon(focusCoord.coord, 300)) bounds.extend([lon, lat]);
+      m.fitBounds(bounds, { padding: 28, pitch: 0, bearing: 0, duration: reduced ? 0 : 280 });
+      return;
+    }
     m.easeTo({
       center: focusCoord.coord,
       zoom: Math.max(m.getZoom(), 16.5),
@@ -613,8 +703,8 @@ export function CampusMap({
   };
 
   let legend: string;
-  if (hoverText) {
-    const parsed = JSON.parse(hoverText);
+  const parsed = hoverText ? JSON.parse(hoverText) : null;
+  if (parsed && (parsed.kind !== 'parking' || lens === 'twin' && twin.layers.has('parking'))) {
     if (parsed.kind === 'docks') {
       const d = parsed.p;
       legend = `YouBike · ${l === 'en' ? DOCK_EN[d.id] ?? d.en : d.zh} · ${d.bikes} ${l === 'en' ? 'bikes' : '車'} · ${d.free}/${d.capacity} ${l === 'en' ? 'docks free' : '空位'}`;
@@ -623,6 +713,11 @@ export function CampusMap({
       legend = `${l === 'en' ? lab[0] : lab[1]} · ${f.speed ?? '—'} km/h · ${Number(f.vph).toLocaleString('en-US')} ${l === 'en' ? 'veh/h' : '輛/時'} · Freeway Bureau VD`;
     } else if (parsed.kind === 'bio') {
       legend = `${parsed.p.vn && parsed.p.vn !== parsed.p.sp ? parsed.p.vn + ' · ' : ''}${parsed.p.sp} · ${parsed.p.y} · ±${parsed.p.u} m · GBIF`;
+    } else if (parsed.kind === 'parking') {
+      const p = parsed.p;
+      const name = p.name || PARKING_NAMES[p.kind as ParkingKind]?.[l === 'en' ? 0 : 1];
+      const capacity = p.capacity != null ? `${p.capacity} ${l === 'en' ? 'mapped spaces' : '登錄車位'}` : (l === 'en' ? 'capacity unknown' : '容量未登錄');
+      legend = `${name} · ${capacity} · ${p.access ? `${l === 'en' ? 'access tag' : '通行標籤'}: ${p.access} · ` : ''}OSM ${p.osm}`;
     } else if (parsed.kind === 'nbs') {
       legend = `NbS · ${l === 'en' ? parsed.p.title_en : parsed.p.title_zh} · ${l === 'en' ? 'click to inspect photo' : '點選檢視現地照片'}`;
     } else if (parsed.kind === 'stop') {
@@ -632,8 +727,9 @@ export function CampusMap({
       const anchor = CAMPUS_ANCHORS[p.id];
       const name = (l === 'en' ? p.name_en ?? p.name : p.name) ?? (l === 'en' ? 'Unnamed building' : '未命名建物');
       const role = anchor ? ` · ${l === 'en' ? anchor.tag[0] : anchor.tag[1]}` : '';
-      const ht = p.height_m ? ` · ${p.height_m} m${p.levels ? ` (${p.levels}F)` : ''}` : '';
-      legend = `${name}${role} · ${p.area_m2} m²${ht}${p.kwp ? ` · ${Math.round(p.kwp)} kWp` : ''}`;
+      const ht = p.height_tier === 'observed' && p.height_m ? ` · ${p.height_m} m` : '';
+      const floors = p.levels ? (l === 'en' ? ` · ${p.levels} floors` : `・${p.levels} 層`) : '';
+      legend = `${name}${role} · ${p.area_m2} m²${ht}${floors}${p.kwp ? ` · ${Math.round(p.kwp)} kWp` : ''}`;
     }
   } else if (lens === 'power') {
     legend = portfolioIds.size
@@ -649,9 +745,10 @@ export function CampusMap({
     const overlay = twin.layers.has('green') && twin.ndvi;
     legend = overlay
       ? (twin.vegetationView === 'repeat'
-        ? (l === 'en' ? 'Repeat 2026 NDVI · amber ↓ lower · blue ↑ higher · ○ YouBike · ● NbS' : '2026 重複變化・琥珀 ↓ 下降・藍 ↑ 上升・○ YouBike・● 自然解方')
-        : (l === 'en' ? 'Latest NDVI · amber ↓ lower · blue ↑ higher · ○ YouBike · ● NbS' : '最新影像・琥珀 ↓ 下降・藍 ↑ 上升・○ YouBike・● 自然解方'))
-      : (l === 'en' ? '3D NLSC Tyrian ramp · ○ YouBike · ● NbS · drag to rotate' : '3D 國土測繪光達・○ YouBike・● 自然解方・拖曳旋轉');
+        ? (l === 'en' ? 'Repeat 2026 NDVI · clay ↓ lower · teal ↑ higher · ○ YouBike · ● NbS' : '2026 重複變化・赤色 ↓ 下降・青色 ↑ 上升・○ YouBike・● 自然解方')
+        : (l === 'en' ? 'Latest NDVI · clay ↓ lower · teal ↑ higher · ○ YouBike · ● NbS' : '最新影像・赤色 ↓ 下降・青色 ↑ 上升・○ YouBike・● 自然解方'))
+      : twin.layers.has('b3d') ? (l === 'en' ? '3D height · ○ YouBike · ● Nature-based solutions' : '立體建物高度・○ YouBike・● 自然解方')
+        : (l === 'en' ? 'Campus plan · dashed boundary · ○ YouBike · ● Nature-based solutions' : '校園平面・虛線校界・○ YouBike・● 自然解方');
   } else if (lens === 'move') {
     legend = selectedStopName
       ? (l === 'en' ? `${selectedStopName} · dashed ring = 300 m straight-line radius` : `${selectedStopName} · 虛線圓 = 直線半徑 300 公尺`)
@@ -664,14 +761,41 @@ export function CampusMap({
 
   return (
     <div className="map" id="map">
-      <div ref={el} style={{ position: 'absolute', inset: 0 }} />
       <div className="mapctl">
         <button aria-pressed={!photo} onClick={() => setPhoto(false)}>{l === 'en' ? 'Plan' : '平面'}</button>
         <button aria-pressed={photo} onClick={() => setPhoto(true)}>{l === 'en' ? 'Photo' : '航照'}</button>
         <button aria-pressed={showLabels} onClick={() => setShowLabels(s => !s)}>{l === 'en' ? 'Labels' : '標註'}</button>
+        {showStudents && (
+          <button onClick={() => setPlaying(p => !p)} aria-label={playing
+            ? (l === 'en' ? 'Pause simulated students' : '暫停學生模擬')
+            : (l === 'en' ? 'Play simulated students' : '播放學生模擬')}>
+            {playing ? (l === 'en' ? 'Pause' : '暫停') : (l === 'en' ? 'Play' : '播放')}
+          </button>
+        )}
         <button onClick={resetView} aria-label={l === 'en' ? 'Reset map view' : '重置地圖視角'}>{l === 'en' ? 'Reset' : '重置'}</button>
       </div>
-      <div className="legend">{legend}</div>
+      <div className="map-surface" ref={el} />
+      <div className="legend">{legend}
+        {startupSlow && <div className="feed-notice">
+          <span role="status">{l === 'en' ? 'Map is taking longer to load.' : '地圖載入時間較長。'}</span>
+          <button onClick={() => {
+            setReady(false);
+            setStartupSlow(false);
+            setMapAttempt(n => n + 1);
+          }}>{l === 'en' ? 'Retry map' : '重試地圖'}</button>
+        </div>}
+        {ready && surroundings.error && <div className="feed-notice">
+          <span role="status">{l === 'en' ? 'Surrounding map records unavailable.' : '周邊圖資暫時無法載入。'}</span>
+          <button onClick={surroundings.retry}>{l === 'en' ? 'Retry' : '重試'}</button>
+        </div>}
+        {lens === 'twin' && twin.layers.has('parking') && (
+          <span className="layer-key">{l === 'en' ? 'OSM parking · P car · M motorcycle · B bicycle' : 'OSM 停車 · P 汽車 · M 機車 · B 自行車'}
+            {twin.campusLayers && ` · ${twin.campusLayers.meta.asOf}`}</span>
+        )}
+        {showStudents && (
+          <span className="layer-key">{l === 'en' ? 'Simulated students · dots locate walkers · zoom for 1.7 m figures' : '模擬學生・點為行人位置・放大可見 1.7 公尺人像'}</span>
+        )}
+      </div>
     </div>
   );
 }

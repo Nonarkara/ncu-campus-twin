@@ -176,7 +176,7 @@ await matchAndWrite(nlscBuildings);
 // (A ≤6 m "nearest outside" fallback was removed 2026-11-22: it gave dorm 男六舍 a neighbouring shed's 2.4 m. No height beats a wrong one.)
 // NLSC splits roofs into LiDAR sections, so one footprint can hold many blocks: extrude to the tallest, keep the count and range.
 async function matchAndWrite(nlscBuildings) {
-let matchedInside = 0, keptOsm = 0, unknown = 0;
+let matchedInside = 0, unknown = 0;
 for (const feat of campus.buildings.features) {
   const ring = feat.geometry.coordinates[0];
   const inside = nlscBuildings.filter(b => inRing([b.lon, b.lat], ring));
@@ -192,16 +192,13 @@ for (const feat of campus.buildings.features) {
     feat.properties.nlsc_n = hits.length;
     feat.properties.nlsc_min = Math.min(...hits.map(h => h.height_m));
     matchedInside++;
-  } else if (feat.properties.levels) {
-    feat.properties.height_source = 'OSM building:levels × 3.5 m';
-    feat.properties.height_tier = 'modeled';
-    feat.properties.height_mdate = null;
-    keptOsm++;
   } else {
     feat.properties.height_m = null;
     feat.properties.height_source = null;
     feat.properties.height_tier = null;
     feat.properties.height_mdate = null;
+    delete feat.properties.nlsc_n;
+    delete feat.properties.nlsc_min;
     unknown++;
   }
 }
@@ -211,12 +208,12 @@ campus.meta.heights = {
   tier: 'observed',
   fetchedAt: new Date().toISOString(),
   matched_nlsc: matchedInside,
-  matched_osm_floors: keptOsm,
+  matched_osm_floors: 0,
   unknown,
 };
 
 await writeFile(campusPath, JSON.stringify(campus));
-console.log(`Updated public/data/campus.json: NLSC measured=${matchedInside}, OSM floors=${keptOsm}, unknown=${unknown}`);
+console.log(`Updated public/data/campus.json: NLSC measured=${matchedInside}, drawn flat=${unknown}`);
 console.log('Sample named buildings with NLSC heights:');
 for (const f of campus.buildings.features.filter(x => x.properties.name && x.properties.height_tier === 'observed').slice(0, 12)) {
   const p = f.properties;

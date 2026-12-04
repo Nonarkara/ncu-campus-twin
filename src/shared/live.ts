@@ -1,10 +1,12 @@
 // Live open feeds that need no key: YouBike 2.0 docks and Freeway Bureau vehicle detectors near NCU.
 // Pure parsers so they can be tested on captured payloads. A station or detector missing from the feed is omitted, never zeroed.
-import type { Meta } from './today';
+import type { StationAqi } from './station-aqi';
+import type { Feed, Meta } from './today';
+import { isRecent } from './today';
 
 export interface Dock { id: string; zh: string; en: string; capacity: number; bikes: number; free: number; lon: number; lat: number; at: string }
 export interface Flow { id: string; label: [string, string]; dir: 'S' | 'N'; kind: 'main' | 'exit'; lon: number; lat: number; speed: number | null; vph: number; at: string }
-export interface Live { docks: { meta: Meta; data: Dock[] }; road: { meta: Meta; data: Flow[] } }
+export interface Live { stationAqi?: Feed<StationAqi>; docks: { meta: Meta; data: Dock[] }; road: { meta: Meta; data: Flow[] } }
 
 /** YouBike stations on or at the edge of campus (station_no from the YouBike feed, positions checked against OSM amenity=bicycle_rental). */
 export const DOCKS = ['500304001', '500304032', '500305053'];
@@ -52,4 +54,15 @@ export function parseVDLive(xml: string, vds = VDS): Flow[] {
     // Volumes are per one-minute collection; ×60 gives an hourly rate.
     return [{ ...v, speed: vol ? Math.round(sv / vol) : null, vph: vol * 60, at }];
   });
+}
+
+/** Maximum source age for roadside detector and YouBike observations. */
+export const LOCAL_LIVE_MAX_AGE_MS = 30 * 60e3;
+
+export function currentLocalReadings<T extends { at: string }>(feed: { data: T[]; meta: Meta }, now: number) {
+  if (feed.meta.tier !== 'live') return { ...feed, data: [] };
+  const data = feed.data.filter(row => row && isRecent(row.at, now, LOCAL_LIVE_MAX_AGE_MS));
+  const latest = data.reduce<string | null>((at, row) =>
+    !at || Date.parse(row.at) > Date.parse(at) ? row.at : at, null);
+  return { data, meta: { ...feed.meta, tier: latest ? 'live' as const : 'stale' as const, asOf: latest ?? feed.meta.asOf } };
 }

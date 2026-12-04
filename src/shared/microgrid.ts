@@ -1,6 +1,6 @@
 // Microgrid islanding & rooftop PV physics engine.
 // Pure functions, explicit constants, zero invented telemetry.
-import type { HourlyPoint } from './today';
+import { hasCurrentForecast, type HourlyPoint, type Today } from './today';
 
 export const MICROGRID_LOI = {
   date: '2026-03-13',
@@ -24,6 +24,21 @@ export function todayPvKwh(installedKwp: number, hourly: HourlyPoint[]): number 
   let sum = 0;
   for (const h of hourly) sum += hourlyPvKw(installedKwp, h.ghi);
   return Math.round(sum);
+}
+
+export function islandForecastWindow(today: Today | null, nowMs: number, hours: number): HourlyPoint[] {
+  if (!today || !hasCurrentForecast(today, nowMs) || !Array.isArray(today.hourly)) return [];
+  const points = today.hourly.slice(0, hours);
+  if (points.length !== hours) return [];
+
+  const hourMs = 3600e3;
+  const start = Math.floor(nowMs / hourMs) * hourMs;
+  const valid = points.every((point, index) => {
+    const taipeiHour = new Date(start + (8 + index) * hourMs).toISOString().slice(0, 16);
+    return point?.time === taipeiHour && point.hm === taipeiHour.slice(11) && typeof point.ghi === 'number' &&
+      Number.isFinite(point.ghi) && point.ghi >= 0;
+  });
+  return valid ? points : [];
 }
 
 export function annualCo2Tonnes(kwhYr: number): number {

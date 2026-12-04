@@ -5,3 +5,5 @@ var/
 .DS_Store
 .dev.vars
 *.tsbuildinfo
+test-results/
+playwright-report/

@@ -1,9 +1,11 @@
+import { AQI_MONITOR, stationFeed, ZHONGLI_STATION } from './shared/station-aqi';
 import { initialAppearance, saveAppearance } from './shared/appearance';
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import type { Today, Meta } from './shared/today';
+import { currentBulletinItems, forecastExpiry, hasCurrentForecast, hasHourlyPoints, isRecent, PM25_MAX_AGE_MS, TODAY_MAX_AGE_MS, type Today, type Meta } from './shared/today';
 import { CHECK_OPERATOR, SERVICE_LABELS, routes, scheduledRows, serviceDay, taipei, upcoming } from './shared/transit';
 import {
   MICROGRID_LOI,
+  islandForecastWindow,
   annualCo2Tonnes,
   simulateIslanding,
   todayPvKwh,
@@ -24,15 +26,40 @@ import {
 } from './shared/campus';
 import timetable from '../data/timetable.json';
 import serviceCalendar from '../data/service-calendar.json';
-import { TwinLens, type Eco, type Ndvi, type Layer, type VegetationView } from './TwinLens';
-import { FindLens, type Directory } from './FindLens';
+import { LAYERS, TwinLens, type Layer, type VegetationView } from './TwinLens';
+import { FindLens } from './FindLens';
+import { isDirectory, type Directory } from './shared/directory';
 import type { Lens } from './CampusMap';
 import { MapBoundary } from './MapBoundary';
-import { DOCK_EN, SLOW_KMH, parseYouBike, type Live } from './shared/live';
+import { DOCK_EN, currentLocalReadings, LOCAL_LIVE_MAX_AGE_MS, SLOW_KMH, parseYouBike, type Live } from './shared/live';
 import type { NewsPayload } from './shared/news';
-import { HeadwayStrip, HourlyStrip, IslandChart, SolarSeasons, type SolarSeason, type MetricKey } from './Charts';
+import { HeadwayStrip, HourlyStrip, IslandChart, SolarSeasons, type MetricKey } from './Charts';
 import { NewsCorpusPanel, NewsTicker } from './NewsWire';
-import { NbsInspector, type NbsDataset } from './NbsInspector';
+import { NbsInspector } from './NbsInspector';
+import { fetchFeed } from './shared/fetch-feed';
+import { isCampusSnapshot, isEcoSnapshot, isNbsSnapshot, isSolarSnapshot, isSolarSeason, isNdviSnapshot, isCampusLayersSnapshot, type SolarSnapshot } from './shared/snapshots';
+import { useSnapshot } from './useSnapshot';
+
+function pollFeed<T>(load: (signal: AbortSignal) => Promise<T>, apply: (data: T) => void, fail: () => void) {
+  const lifetime = new AbortController();
+  let pending = false;
+  const refresh = () => {
+    if (document.hidden || pending) return;
+    pending = true;
+    void load(lifetime.signal)
+      .then(data => { if (!lifetime.signal.aborted) apply(data); })
+      .catch(() => { if (!lifetime.signal.aborted) fail(); })
+      .finally(() => { pending = false; });
+  };
+  refresh();
+  const timer = setInterval(refresh, 300000);
+  document.addEventListener('visibilitychange', refresh);
+  return () => {
+    lifetime.abort();
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', refresh);
+  };
+}
 
 const CampusMap = lazy(() => import('./CampusMap').then(m => ({ default: m.CampusMap })));
 
@@ -44,7 +71,6 @@ const T = {
   find: ['Find', '查詢'],
   power: ['Microgrid', '微電網'],
   move: ['Move', '交通'],
-  needs: ['need a decision today', '項需今日決策'],
   none: ['No exceptions in available feeds.', '現有資料未顯示異常。'],
   steady: ['Campus pulse', '校園即時脈動'],
   off: ['internal feeds not connected yet', '項校內系統尚未串接'],
@@ -52,12 +78,11 @@ const T = {
   owner: ['Owner', '負責'],
   rule: ['Rule', '規則'],
   loading: ['Loading open feeds…', '讀取開放資料中…'],
-  err: ['Feeds unreachable. Nothing shown is guessed.', '資料源無法連線，不顯示任何推估值。'],
 } as const;
 
 const tr = (k: keyof typeof T, l: L) => T[k][l === 'en' ? 0 : 1];
 const pick = (p: readonly [string, string] | string, l: L) => (typeof p === 'string' ? p : l === 'en' ? p[0] : p[1]);
-const TIER: Record<string, string> = { live: '即時', forecast: '預報', modeled: '模式', schedule: '班表', unavailable: '無資料' };
+const TIER: Record<string, string> = { live: '即時', forecast: '預報', modeled: '模式', schedule: '班表', unavailable: '無資料', stale: '已過時' };
 
 function age(iso: string | null, l: L) {
   if (!iso) return '—';
@@ -70,7 +95,7 @@ function age(iso: string | null, l: L) {
 }
 
 const MetaLine = ({ m, l }: { m: Meta; l: L }) => (
-  <span className="nb">{m.source} · {l === 'en' ? m.tier : TIER[m.tier] ?? m.tier} · {age(m.asOf, l)}</span>
+  <span>{m.source} · {l === 'en' ? m.tier : TIER[m.tier] ?? m.tier} · {age(m.asOf, l)}</span>
 );
 
 const OPERATOR_TIMETABLES = {
@@ -125,7 +150,7 @@ function BuildingInspector({
     ? haversineMeters(center, polygonCentroid(subFeat.geometry.coordinates[0]))
     : null;
   const nearStop = nearestOnCampusStop(center, campus.stops.features);
-  const todayKwh = today && p.kwp > 0 ? todayPvKwh(p.kwp, today.hourly) : null;
+  const todayKwh = today && hasCurrentForecast(today, Date.now()) && p.kwp > 0 ? todayPvKwh(p.kwp, today.hourly) : null;
   const lowKwp = +(p.kwp * 0.5).toFixed(1);
   const co2 = p.kwh_yr > 0 ? annualCo2Tonnes(p.kwh_yr) : 0;
   const UNIT_ZH: Record<string, string> = { seats: '席', beds: '床', spaces: '格' };
@@ -151,21 +176,22 @@ function BuildingInspector({
           <dt>{l === 'en' ? 'Footprint / height' : '投影面積／高度'}</dt>
           <dd>
             {p.area_m2.toLocaleString()} m² ·{' '}
-            {p.height_m !== null
+            {p.height_tier === 'observed' && p.height_m !== null
               ? <>
                   {p.height_m} m{p.levels ? ` (${p.levels}F)` : ''}
                   <small>
-                    {p.height_tier === 'observed'
-                      ? (l === 'en' ? 'NLSC LiDAR' : '國土測繪光達')
-                        + (p.height_mdate ? ` · ${p.height_mdate.slice(0, 4)}-${p.height_mdate.slice(4)}` : '')
-                        + ((p.nlsc_n ?? 0) > 0
-                          ? (l === 'en' ? ` · ${p.nlsc_n} roof ${p.nlsc_n === 1 ? 'section' : 'sections'}` : `・${p.nlsc_n} 個屋頂分區`)
-                            + ((p.nlsc_n ?? 0) > 1 ? ` · ${p.nlsc_min}–${p.height_m} m` : '')
-                          : '')
-                      : (l === 'en' ? 'OSM floors × 3.5 m (modeled)' : 'OSM 樓層 × 3.5 m（模式）')}
+                    {l === 'en' ? 'NLSC LiDAR' : '國土測繪光達'}
+                    {p.height_mdate && ` · ${p.height_mdate.slice(0, 4)}-${p.height_mdate.slice(4)}`}
+                    {!!p.nlsc_n && <>
+                      {l === 'en' ? ` · ${p.nlsc_n} roof ${p.nlsc_n === 1 ? 'section' : 'sections'}` : `・${p.nlsc_n} 個屋頂分區`}
+                      {p.nlsc_n > 1 && ` · ${p.nlsc_min}–${p.height_m} m`}
+                    </>}
                   </small>
                 </>
-              : (l === 'en' ? 'height unknown (drawn flat)' : '無實測高度（維持平面）')}
+              : <>
+                {l === 'en' ? 'height unknown (drawn flat)' : '無實測高度（維持平面）'}
+                {p.levels && <small>{l === 'en' ? `${p.levels} floors · OSM` : `${p.levels} 層・OSM`}</small>}
+              </>}
             {identity && <small>
               <a href={CAMPUS_MAP_SOURCE.sourceUrl} target="_blank" rel="noopener noreferrer">
                 {l === 'en' ? 'NCU campus map' : '中大校園圖'} · {identity.grid} #{identity.number}{identity.code && ` · ${identity.code}`}
@@ -181,8 +207,8 @@ function BuildingInspector({
               {todayKwh !== null && (
                 <small>
                   {l === 'en'
-                    ? `~${todayKwh.toLocaleString()} kWh today (high case · Open-Meteo GHI)`
-                    : `今日預估 ~${todayKwh.toLocaleString()} kWh（高情境・Open-Meteo 日照）`}
+                    ? `~${todayKwh.toLocaleString()} kWh in forecast window (high case · Open-Meteo GHI)`
+                    : `預報時段推估 ~${todayKwh.toLocaleString()} kWh（高情境・Open-Meteo 日照）`}
                 </small>
               )}
             </dd>
@@ -251,13 +277,20 @@ function TodayLens({
   l: L;
 }) {
   const [metric, setMetric] = useState<MetricKey>('ghi');
-  if (err && !t) return <p className="note">{tr('err', l)}</p>;
-  if (!t) return <p className="note">{tr('loading', l)}</p>;
-
-  // Live operational alerts from Freeway 1 & YouBike (only when live feeds report an actual threshold breach)
-  const liveItems = [...t.items];
-  const mainRoad = live?.road.data.filter(f => f.kind === 'main') ?? [];
-  const slowRoad = mainRoad.filter(f => f.speed !== null && f.speed < SLOW_KMH);
+  const nowMs = Date.now();
+  const freshBulletin = !!t && isRecent(t.now, nowMs, TODAY_MAX_AGE_MS);
+  const freshForecast = hasCurrentForecast(t, nowMs);
+  const sameCampusDay = !!t && taipei(new Date(t.now)).date === taipei(new Date(nowMs)).date;
+  const liveItems = currentBulletinItems(t, nowMs);
+  const archivedItems = t?.items.filter(item => item && item.id !== 'pm25' && !liveItems.includes(item)) ?? [];
+  const station = live?.stationAqi;
+  const aqiMeta = station && stationFeed(station.data, nowMs).meta;
+  const aqiKm = (haversineMeters([121.1916, 24.9684], ZHONGLI_STATION) / 1000).toFixed(1);
+  const currentRoad = live?.road.data.filter(f => f.kind === 'main') ?? [];
+  const currentDocks = live?.docks.data ?? [];
+  const roadAsOf = currentRoad.map(f => f.at).sort().at(-1) ?? null;
+  const docksAsOf = currentDocks.map(d => d.at).sort().at(-1) ?? null;
+  const slowRoad = currentRoad.filter(f => f.speed !== null && f.speed < SLOW_KMH);
   if (slowRoad.length > 0 && live) {
     liveItems.push({
       id: 'road-slow',
@@ -265,7 +298,7 @@ function TodayLens({
       owner: '總務處 General Affairs',
       by: null,
       rule: `House rule: N1 Zhongli IC < ${SLOW_KMH} km/h`,
-      meta: live.road.meta,
+      meta: { ...live.road.meta, asOf: slowRoad.map(f => f.at).sort().at(-1) ?? null },
       title: ['Freeway 1 slow at Zhongli exit', '國道 1 號中壢交流道壅塞'],
       detail: [
         slowRoad.map(f => `${f.dir === 'S' ? 'S' : 'N'} ${f.speed} km/h`).join(' · ') + ' — expect 9025A delays',
@@ -273,7 +306,7 @@ function TodayLens({
       ],
     });
   }
-  const emptyDocks = live?.docks.data.filter(d => d.bikes === 0 || d.free === 0) ?? [];
+  const emptyDocks = currentDocks.filter(d => d.bikes === 0 || d.free === 0);
   if (emptyDocks.length > 0 && live) {
     liveItems.push({
       id: 'youbike-balance',
@@ -281,7 +314,7 @@ function TodayLens({
       owner: 'YouBike / 總務處',
       by: null,
       rule: 'House rule: 0 bikes or 0 empty docks on campus',
-      meta: live.docks.meta,
+      meta: { ...live.docks.meta, asOf: emptyDocks.map(d => d.at).sort().at(-1) ?? null },
       title: ['YouBike dock needs rebalancing', '校內 YouBike 場站需調度'],
       detail: [
         emptyDocks.map(d => `${DOCK_EN[d.id] ?? d.en} ${d.bikes}/${d.capacity}`).join(' · '),
@@ -291,19 +324,36 @@ function TodayLens({
   }
 
   const act = liveItems.filter(i => i.level === 'act').length;
-  const pv250Today = todayPvKwh(MICROGRID_LOI.plannedPvKwp, t.hourly);
+  const pv250Today = todayPvKwh(MICROGRID_LOI.plannedPvKwp, t?.hourly ?? []);
   const anchorKeys = ['way/268824891', 'way/268841454', 'way/202690841', 'way/217833430', 'way/202805788', 'way/270806669'];
 
   return (
     <>
-      <div className="hero">
-        <b className={act ? 'act' : ''}>{liveItems.length}</b>
+      {!t && <p className="note" role="status">{err
+        ? (l === 'en' ? 'Today bulletin unavailable.' : '今日公告暫時無法取得。')
+        : (l === 'en' ? 'Loading Today bulletin…' : '正在讀取今日公告…')}</p>}
+      {t && freshBulletin && !freshForecast && liveItems.length > 0 && (
+        <p className="note" role="status">{l === 'en' ? 'Weather forecast incomplete.' : '天氣預報不完整。'}</p>
+      )}
+      {t && (err || !freshBulletin) && (
+        <p className="note" role="status">
+          {err
+            ? (l === 'en' ? 'Refresh failed. Saved bulletin from' : '更新失敗。已存公告：')
+            : (l === 'en' ? 'Saved bulletin from' : '已存公告：')}{' '}
+          <time dateTime={t.now}>{new Date(t.now).toLocaleString(l === 'en' ? 'en-GB' : 'zh-TW', {
+            timeZone: 'Asia/Taipei', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+          })} TPE</time>
+        </p>
+      )}
+      {(t || liveItems.length > 0) && <div className="hero">
+        <b className={act ? 'act' : ''}>{liveItems.length || (freshForecast ? 0 : '—')}</b>
         <p>
           {liveItems.length
-            ? (l === 'en' ? (liveItems.length === 1 ? 'needs a decision today' : 'need a decision today') : tr('needs', l))
-            : tr('none', l)}
+            ? (l === 'en' ? (liveItems.length === 1 ? 'current decision' : 'current decisions') : '項目前需關注')
+            : freshForecast ? tr('none', l)
+              : (l === 'en' ? 'No current weather bulletin.' : '目前無有效的天氣公告。')}
         </p>
-      </div>
+      </div>}
 
       {liveItems.length > 0 && (
         <ul className="items">
@@ -320,10 +370,23 @@ function TodayLens({
         </ul>
       )}
 
-      {t.hourly.length > 0 && (
+      {archivedItems.length > 0 && (
+        <details className="off">
+          <summary>{l === 'en' ? 'Previous bulletin items ›' : '先前公告項目 ›'}</summary>
+          <ul>
+            {archivedItems.map(i => (
+              <li key={i.id}>{pick(i.title, l)}<small>{pick(i.detail, l)}</small></li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {t && t.hourly.length > 0 && (
         <div className="strip-box">
           <div className="strip-head">
-            <h2 className="h">{l === 'en' ? 'Next 24 h' : '未來 24 小時'}</h2>
+            <h2 className="h">{freshForecast
+              ? (l === 'en' ? 'Next 24 h' : '未來 24 小時')
+              : (l === 'en' ? 'Saved 24 h forecast' : '已存 24 小時預報')}</h2>
             <div className="seg" role="group" aria-label="Metric">
               {([
                 ['ghi', l === 'en' ? 'Solar' : '日照'],
@@ -339,9 +402,9 @@ function TodayLens({
           {pv250Today !== null && (
             <p className="meta">
               {l === 'en'
-                ? `250 kWp planned array: ~${pv250Today.toLocaleString()} kWh next 24 h · `
-                : `250 kWp 規劃案場未來 24 時預估 ~${pv250Today.toLocaleString()} kWh · `}
-              <MetaLine m={t.forecastMeta} l={l} />
+                ? `250 kWp planned array: ~${pv250Today.toLocaleString()} kWh in forecast window · `
+                : `250 kWp 規劃案場於預報時段推估 ~${pv250Today.toLocaleString()} kWh · `}
+              <MetaLine m={freshForecast ? t.forecastMeta : { ...t.forecastMeta, tier: 'stale' }} l={l} />
             </p>
           )}
         </div>
@@ -349,7 +412,34 @@ function TodayLens({
 
       <h2 className="h">{tr('steady', l)}</h2>
       <ul className="steady">
-        {t.steady.map(s => (
+        {aqiMeta && (
+          <li>
+            <span>{l === 'en' ? 'Zhongli station AQI' : '中壢測站 AQI'}</span>
+            <b>{aqiMeta.tier === 'live' ? station?.data?.aqi
+              : aqiMeta.tier === 'stale' ? (l === 'en' ? 'Out of date' : '資料已過時')
+                : (l === 'en' ? 'Unavailable' : '暫無資料')}</b>
+            <small>
+              <a href={AQI_MONITOR} target="_blank" rel="noopener noreferrer">{l === 'en' ? 'MOENV' : '環境部'}</a>
+              {' · '}{l === 'en' ? `${aqiKm} km from campus centre` : `距校園中心 ${aqiKm} 公里`}
+              {' · '}<a href={l === 'en'
+                ? 'https://airtw.moenv.gov.tw/ENG/Information/Standard/AirQualityIndicator.aspx'
+                : 'https://airtw.moenv.gov.tw/CHT/Information/Standard/AirQualityIndicator.aspx'}
+              target="_blank" rel="noopener noreferrer">{l === 'en' ? 'AQI guidance' : 'AQI 指引'}</a>
+              {aqiMeta.asOf && <> · <time dateTime={aqiMeta.asOf}>
+                {new Date(aqiMeta.asOf).toLocaleString(l === 'en' ? 'en-GB' : 'zh-TW', {
+                  timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+                  hourCycle: 'h23',
+                })} TPE
+              </time></>}
+            </small>
+          </li>
+        )}
+        {t?.steady.filter(s => {
+          if (s.id === 'weather') return freshForecast;
+          if (s.id === 'air') return (s.meta.tier === 'live' || s.meta.tier === 'modeled') &&
+            isRecent(s.meta.asOf, nowMs, PM25_MAX_AGE_MS);
+          return freshBulletin && sameCampusDay;
+        }).map(s => (
           <li key={s.id}>
             <span>{pick(s.label, l)}</span> <b>{pick(s.value, l)}</b>
             <small><MetaLine m={s.meta} l={l} />
@@ -357,18 +447,18 @@ function TodayLens({
             </small>
           </li>
         ))}
-        {mainRoad.length > 0 && live && (
+        {currentRoad.length > 0 && live && (
           <li>
             <span>{l === 'en' ? 'Freeway 1 · Zhongli IC' : '國道 1 號・中壢交流道'}</span>
-            <b>{mainRoad.map(f => `${f.dir === 'S' ? (l === 'en' ? 'S ' : '南 ') : (l === 'en' ? 'N ' : '北 ')}${f.speed ?? '—'}`).join(' · ')} km/h</b>
-            <small><MetaLine m={live.road.meta} l={l} /></small>
+            <b>{currentRoad.map(f => `${f.dir === 'S' ? (l === 'en' ? 'S ' : '南 ') : (l === 'en' ? 'N ' : '北 ')}${f.speed ?? '—'}`).join(' · ')} km/h</b>
+            <small><MetaLine m={{ ...live.road.meta, asOf: roadAsOf }} l={l} /></small>
           </li>
         )}
-        {live && live.docks.data.length > 0 && (
+        {live && currentDocks.length > 0 && (
           <li>
             <span>{l === 'en' ? 'YouBike on campus' : '校內 YouBike'}</span>
-            <b>{live.docks.data.reduce((s, d) => s + d.bikes, 0)} / {live.docks.data.reduce((s, d) => s + d.capacity, 0)} {l === 'en' ? 'bikes' : '輛可借'}</b>
-            <small><MetaLine m={live.docks.meta} l={l} /></small>
+            <b>{currentDocks.reduce((s, d) => s + d.bikes, 0)} / {currentDocks.reduce((s, d) => s + d.capacity, 0)} {l === 'en' ? 'bikes' : '輛可借'}</b>
+            <small><MetaLine m={{ ...live.docks.meta, asOf: docksAsOf }} l={l} /></small>
           </li>
         )}
       </ul>
@@ -394,7 +484,7 @@ function TodayLens({
 
       <NewsCorpusPanel news={news} l={l} />
 
-      <details className="off">
+      {t && <details className="off">
         <summary>{t.slots.length} {tr('off', l)} ›</summary>
         <ul>
           {t.slots.map(s => (
@@ -404,17 +494,25 @@ function TodayLens({
             </li>
           ))}
         </ul>
-      </details>
-      <a className="tomap" href="#map">{l === 'en' ? 'Campus map ↓' : '校園地圖 ↓'}</a>
+      </details>}
     </>
   );
 }
 
-interface SolarB { id: string; name: string | null; name_en: string | null; kwp: number; kwh_yr: number; area_m2: number }
+function SnapshotNotice({ message, retry, l }: { message: [string, string]; retry: () => void; l: L }) {
+  return (
+    <div className="feed-notice">
+      <p role="status">{pick(message, l)}</p>
+      <button onClick={retry}>{l === 'en' ? 'Retry' : '重試'}</button>
+    </div>
+  );
+}
 
 function PowerLens({
   today,
   solar,
+  solarError,
+  retrySolar,
   portfolioIds,
   onTogglePortfolio,
   onSetPortfolio,
@@ -422,7 +520,9 @@ function PowerLens({
   l,
 }: {
   today: Today | null;
-  solar: any;
+  solar: SolarSnapshot | null;
+  solarError: boolean;
+  retrySolar: () => void;
   portfolioIds: Set<string>;
   onTogglePortfolio: (id: string) => void;
   onSetPortfolio: (ids: string[]) => void;
@@ -431,34 +531,28 @@ function PowerLens({
 }) {
   const [loadKw, setLoadKw] = useState(600);
   const [useSelected, setUseSelected] = useState(false);
-  const [season, setSeason] = useState<SolarSeason | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch('/data/solar-season.json', { signal: controller.signal })
-      .then(r => { if (!r.ok) throw new Error('Solar history unavailable'); return r.json() as Promise<SolarSeason>; })
-      .then(setSeason).catch(() => {});
-    return () => controller.abort();
-  }, []);
-
-  if (!solar) return <p className="note">{tr('loading', l)}</p>;
-
-  const allB: SolarB[] = solar.buildings;
+  const season = useSnapshot('/data/solar-season.json', isSolarSeason);
+  const allB = solar?.buildings ?? [];
   const selectedB = allB.filter(b => portfolioIds.has(b.id));
   const selectedKwp = +selectedB.reduce((s, b) => s + b.kwp, 0).toFixed(1);
   const selectedKwhYr = selectedB.reduce((s, b) => s + b.kwh_yr, 0);
 
   const activeKwp = useSelected && selectedKwp > 0 ? selectedKwp : MICROGRID_LOI.plannedPvKwp;
+  const horizonHours = 8;
+  const initialSocPct = 100;
+  const hourly = islandForecastWindow(today, Date.now(), horizonHours);
+  const forecast = hourly[0];
   const sim = simulateIslanding({
     installedKwp: activeKwp,
     criticalLoadKw: loadKw,
-    hourly: today?.hourly ?? [],
-    horizonHours: 8,
+    hourly,
+    initialSocPct,
+    horizonHours,
   });
 
-  const named: SolarB[] = allB.filter(b => b.name).slice(0, 10);
-  const max = named[0]?.kwp ?? 1;
-  const a = solar.meta.assumptions;
+  const named = allB.filter(b => b.name).slice(0, 10);
+  const max = Math.max(named[0]?.kwp ?? 0, 1);
+  const a = solar?.meta.assumptions;
   const co2Selected = annualCo2Tonnes(selectedKwhYr);
   const pctOfPlan = Math.round((selectedKwp / MICROGRID_LOI.plannedPvKwp) * 100);
 
@@ -477,6 +571,15 @@ function PowerLens({
         </p>
       </div>
 
+      <p className="meta">
+        {forecast && today ? <>
+          {l === 'en' ? 'Forecast-assisted scenario' : '預報輔助情境'} · <MetaLine m={today.forecastMeta} l={l} /> ·{' '}
+          <time dateTime={`${forecast.time}:00+08:00`}>{forecast.time.replace('T', ' ')} TPE</time>
+        </> : (l === 'en'
+          ? 'Battery-only scenario · current solar forecast unavailable'
+          : '純電池情境・目前無有效日照預報')}
+        {' · '}{l === 'en' ? `${initialSocPct}% starting charge · ${loadKw} kW load` : `起始電量 ${initialSocPct}%・負載 ${loadKw} kW`}
+      </p>
       <IslandChart sim={sim} l={l} />
 
       <div className="ctrl-block">
@@ -496,13 +599,14 @@ function PowerLens({
           onChange={e => setLoadKw(Number(e.target.value))}
           className="slider"
         />
-        <div className="ctrl-row">
+        <div className="ctrl-row power-array">
           <div className="seg" role="group" aria-label={l === 'en' ? 'PV array source' : '光電陣列來源'}>
             <button aria-pressed={!useSelected} onClick={() => setUseSelected(false)}>
               {l === 'en' ? 'LOI 250 kWp' : '規劃 250 kWp'}
             </button>
             <button
               aria-pressed={useSelected}
+              disabled={!solar}
               onClick={() => {
                 if (!selectedB.length) onSetPortfolio(LAB_PRESET_IDS);
                 setUseSelected(true);
@@ -515,66 +619,69 @@ function PowerLens({
           </div>
         </div>
         <p className="meta">
-          {l === 'en'
-            ? `PV assist next 4 h: ${sim.pvAssistKwh4h} kWh · Peak battery draw: ${sim.peakNetDrawKw} / 1,000 kW`
-            : `未來 4 時光電輔助 ${sim.pvAssistKwh4h} kWh · 電池尖峰放電 ${sim.peakNetDrawKw} / 1,000 kW`}
+          {forecast && (l === 'en' ? `PV assist, first 4 h: ${sim.pvAssistKwh4h} kWh · ` : `首 4 小時光電輔助 ${sim.pvAssistKwh4h} kWh・`)}
+          {l === 'en' ? `Peak battery draw: ${sim.peakNetDrawKw} / 1,000 kW` : `電池尖峰放電 ${sim.peakNetDrawKw} / 1,000 kW`}
         </p>
       </div>
 
-      <div className="strip-head">
-        <h2 className="h">
-          {l === 'en'
-            ? <>Siting portfolio ({selectedB.length} roofs · {Math.round(selectedKwp)} <span className="unit-case">kWp</span>)</>
-            : <>選址組合（{selectedB.length} 棟・{Math.round(selectedKwp)} <span className="unit-case">kWp</span>）</>}
-        </h2>
-        <div className="seg">
-          <button onClick={() => { onSetPortfolio(LAB_PRESET_IDS); setUseSelected(true); }}>
-            {l === 'en' ? 'EE + Labs' : '電機+精密'}
-          </button>
-          <button onClick={() => { onSetPortfolio([]); setUseSelected(false); }}>
-            {l === 'en' ? 'Clear' : '清除'}
-          </button>
+      {solarError && <SnapshotNotice message={['Rooftop portfolio unavailable.', '屋頂選址組合暫時無法載入。']} retry={retrySolar} l={l} />}
+      {!solar && !solarError && <p className="meta" role="status">{l === 'en' ? 'Loading rooftop portfolio…' : '正在讀取屋頂選址組合…'}</p>}
+      {solar && <>
+        <div className="strip-head">
+          <h2 className="h">
+            {l === 'en'
+              ? <>Siting portfolio ({selectedB.length} roofs · {Math.round(selectedKwp)} <span className="unit-case">kWp</span>)</>
+              : <>選址組合（{selectedB.length} 棟・{Math.round(selectedKwp)} <span className="unit-case">kWp</span>）</>}
+          </h2>
+          <div className="seg">
+            <button onClick={() => { onSetPortfolio(LAB_PRESET_IDS); setUseSelected(true); }}>
+              {l === 'en' ? 'EE + Labs' : '電機+精密'}
+            </button>
+            <button onClick={() => { onSetPortfolio([]); setUseSelected(false); }}>
+              {l === 'en' ? 'Clear' : '清除'}
+            </button>
+          </div>
         </div>
-      </div>
 
-      {selectedB.length > 0 ? (
-        <p className="meta">
-          {l === 'en'
-            ? <>{pctOfPlan}% of 250 kWp Phase 1 · {Math.round(selectedKwhYr / 1000).toLocaleString()} MWh/yr · {co2Selected.toLocaleString()} t <span className="nb">CO₂e/yr</span> avoided (MOEA 0.474 kg/kWh)</>
-            : <>達第一期 250 kWp 之 {pctOfPlan}% · 年發電 {Math.round(selectedKwhYr / 1000).toLocaleString()} MWh · 減碳 {co2Selected.toLocaleString()} 公噸 <span className="nb">CO₂e/年</span></>}
-        </p>
-      ) : (
-        <p className="meta">
-          {l === 'en'
-            ? `Campus ceiling: ${(solar.total_kwp_low / 1000).toFixed(1)}–${(solar.total_kwp / 1000).toFixed(1)} MWp across ${solar.buildings.length} roofs. Click roofs on the map or below to site.`
-            : `全校屋頂潛力 ${(solar.total_kwp_low / 1000).toFixed(1)}–${(solar.total_kwp / 1000).toFixed(1)} MWp（${solar.buildings.length} 棟）。點選地圖或下方屋頂加入微電網。`}
-        </p>
-      )}
+        {selectedB.length > 0 ? (
+          <p className="meta">
+            {l === 'en'
+              ? <>{pctOfPlan}% of 250 kWp Phase 1 · {Math.round(selectedKwhYr / 1000).toLocaleString()} MWh/yr · {co2Selected.toLocaleString()} t <span className="nb">CO₂e/yr</span> avoided (MOEA 0.474 kg/kWh)</>
+              : <>達第一期 250 kWp 之 {pctOfPlan}% · 年發電 {Math.round(selectedKwhYr / 1000).toLocaleString()} MWh · 減碳 {co2Selected.toLocaleString()} 公噸 <span className="nb">CO₂e/年</span></>}
+          </p>
+        ) : (
+          <p className="meta">
+            {l === 'en'
+              ? `Campus ceiling: ${(solar.total_kwp_low / 1000).toFixed(1)}–${(solar.total_kwp / 1000).toFixed(1)} MWp across ${solar.buildings.length} roofs. Click roofs on the map or below to site.`
+              : `全校屋頂潛力 ${(solar.total_kwp_low / 1000).toFixed(1)}–${(solar.total_kwp / 1000).toFixed(1)} MWp（${solar.buildings.length} 棟）。點選地圖或下方屋頂加入微電網。`}
+          </p>
+        )}
 
-      <h2 className="h">{l === 'en' ? 'Largest named roofs (click name to focus, + to site)' : '最大屋頂（點名稱定位，+ 納入）'}</h2>
-      <ul className="bars">
-        {named.map(b => {
-          const picked = portfolioIds.has(b.id);
-          return (
-            <li key={b.id} className={picked ? 'picked' : ''}>
-              <button className="row-link" onClick={() => onFocusBuilding(b.id)}>
-                {l === 'en' ? (b.name_en ?? b.name) : b.name}
-              </button>
-              <span className="row-val">{Math.round(b.kwp)}</span>
-              <button
-                className={`row-add ${picked ? 'on' : ''}`}
-                onClick={() => onTogglePortfolio(b.id)}
-                aria-label={picked ? 'Remove from microgrid' : 'Add to microgrid'}
-              >
-                {picked ? '✓' : '+'}
-              </button>
-              <i style={{ width: `${(b.kwp / max) * 100}%` }} />
-            </li>
-          );
-        })}
-      </ul>
-
-      {season && <SolarSeasons season={season} installedKwp={activeKwp} pr={a.pr} l={l} />}
+        <h2 className="h">{l === 'en' ? 'Largest named roofs (click name to focus, + to site)' : '最大屋頂（點名稱定位，+ 納入）'}</h2>
+        <ul className="bars">
+          {named.map(b => {
+            const picked = portfolioIds.has(b.id);
+            return (
+              <li key={b.id} className={picked ? 'picked' : ''}>
+                <button className="row-link" onClick={() => onFocusBuilding(b.id)}>
+                  {l === 'en' ? (b.name_en ?? b.name) : b.name}
+                </button>
+                <span className="row-val">{Math.round(b.kwp)}</span>
+                <button
+                  className={`row-add ${picked ? 'on' : ''}`}
+                  onClick={() => onTogglePortfolio(b.id)}
+                  aria-label={picked ? 'Remove from microgrid' : 'Add to microgrid'}
+                >
+                  {picked ? '✓' : '+'}
+                </button>
+                <i style={{ width: `${(b.kwp / max) * 100}%` }} />
+              </li>
+            );
+          })}
+        </ul>
+      </>}
+      {season.data && <SolarSeasons season={season.data} installedKwp={activeKwp} pr={a?.pr ?? MICROGRID_LOI.pr} l={l} />}
+      {season.error && <SnapshotNotice message={['Seasonal sunshine unavailable.', '季節日照暫時無法載入。']} retry={season.retry} l={l} />}
 
       <h2 className="h">{l === 'en' ? 'Campus energy projects' : '校園能源計畫'}</h2>
       <dl className="rows energy-reference">
@@ -596,7 +703,7 @@ function PowerLens({
         </div>
       </dl>
 
-      <details className="off">
+      {solar && a && <details className="off">
         <summary>{l === 'en' ? 'Model assumptions & sources ›' : '模型假設與資料來源 ›'}</summary>
         <dl className="rows">
           <div><dt>{l === 'en' ? 'Microgrid LOI' : '微電網意向書'}</dt><dd>{solar.planned_source}</dd></div>
@@ -605,7 +712,7 @@ function PowerLens({
           <div><dt>{l === 'en' ? 'Campus load' : '校園用電'}</dt><dd>{l === 'en' ? 'Not public — slider is scenario input only, needs 總務處 AMI' : '未公開，拉桿僅為情境輸入，需總務處電表'}</dd></div>
         </dl>
         <p className="note">{a.note} <MetaLine m={{ source: solar.meta.source, tier: solar.meta.tier, asOf: '2025' }} l={l} /></p>
-      </details>
+      </details>}
     </>
   );
 }
@@ -620,7 +727,7 @@ function MoveLens({
 }: {
   clock: ReturnType<typeof taipei>;
   selectedStopName: string | null;
-  onSelectStop: (name: string) => void;
+  onSelectStop: (name: string, trigger: HTMLButtonElement) => void;
   live: Live | null;
   onFocusCoord: (coord: [number, number]) => void;
   l: L;
@@ -681,6 +788,20 @@ function MoveLens({
         </p>
       </div>
 
+      <h2 className="h">{l === 'en' ? 'On-campus stops (300 m radius)' : '校內公車站（顯示 300 m 半徑）'}</h2>
+      <div className="stops-grid">
+        {ON_CAMPUS_STOPS.map(name => (
+          <button
+            key={name}
+            className="stop-btn"
+            aria-pressed={selectedStopName === name}
+            onClick={e => onSelectStop(name, e.currentTarget)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+
       {needTransfer && (
         <div className="advice">
           <strong>
@@ -707,20 +828,6 @@ function MoveLens({
         </div>
         <HeadwayStrip nowHm={hm} tracks={tracks} l={l} />
       </div>}
-
-      <h2 className="h">{l === 'en' ? 'On-campus stops (300 m radius)' : '校內公車站（顯示 300 m 半徑）'}</h2>
-      <div className="stops-grid">
-        {ON_CAMPUS_STOPS.map(name => (
-          <button
-            key={name}
-            className="stop-btn"
-            aria-pressed={selectedStopName === name}
-            onClick={() => onSelectStop(name)}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
 
       <ul className="steady">
         {block('toTaipei', ['9025A → Taipei, at NCU stop', '9025A 往臺北，中大站約'])}
@@ -779,59 +886,70 @@ export function App() {
 
   const [today, setToday] = useState<Today | null>(null);
   const [todayErr, setTodayErr] = useState(false);
-  const [campus, setCampus] = useState<CampusData | null>(null);
-  const [solar, setSolar] = useState<any>(null);
+  const campusSnapshot = useSnapshot('/data/campus.json', isCampusSnapshot);
+  const campus = campusSnapshot.data;
+  const solarSnapshot = useSnapshot('/data/solar.json', isSolarSnapshot, lens === 'power');
+  const ecoSnapshot = useSnapshot('/data/eco.json', isEcoSnapshot, lens === 'twin');
+  const nbsSnapshot = useSnapshot('/data/nbs.json', isNbsSnapshot, lens === 'twin');
+  const eco = ecoSnapshot.data;
+  const nbs = nbsSnapshot.data;
 
   const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null);
   const [selectedStopName, setSelectedStopName] = useState<string | null>(null);
   const [portfolioIds, setPortfolioIds] = useState<Set<string>>(() => new Set(LAB_PRESET_IDS));
-  const [focusCoord, setFocusCoord] = useState<{ coord: [number, number]; seq: number } | null>(null);
+  const [focusCoord, setFocusCoord] = useState<{ coord: [number, number]; seq: number; stopRadius?: true } | null>(null);
   const [query, setQuery] = useState('');
-  const [eco, setEco] = useState<Eco | null>(null);
-  const [ndvi, setNdvi] = useState<Ndvi | null>(null);
+  const campusLayerSnapshot = useSnapshot('/data/campus-layers.json', isCampusLayersSnapshot, lens === 'twin');
+  const ndviSnapshot = useSnapshot('/data/ndvi.json', isNdviSnapshot, lens === 'twin');
+  const campusLayers = campusLayerSnapshot.data;
+  const ndvi = ndviSnapshot.data;
   const [vegetationView, setVegetationView] = useState<VegetationView>('latest');
-  const [nbs, setNbs] = useState<NbsDataset | null>(null);
   const [selectedNbsId, setSelectedNbsId] = useState<string | null>(null);
-  const [live, setLive] = useState<Live | null>(null);
+  const [liveSnapshot, setLive] = useState<Live | null>(null);
+  const live = useMemo(() => {
+    if (!liveSnapshot) return null;
+    const time = Date.now();
+    return { ...liveSnapshot, docks: currentLocalReadings(liveSnapshot.docks, time), road: currentLocalReadings(liveSnapshot.road, time) };
+  }, [liveSnapshot, clock]);
   const [news, setNews] = useState<NewsPayload | null>(null);
   const [dir, setDir] = useState<Directory | null>(null);
+  const [dirStatus, setDirStatus] = useState<'loading' | 'error' | 'retrying'>('loading');
+  const [dirAttempt, setDirAttempt] = useState(0);
   const [layers, setLayers] = useState<Set<Layer>>(() => new Set<Layer>(['b3d', 'nbs', 'green', 'water', 'flow']));
   const toggleLayer = (k: Layer) => setLayers(prev => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
 
-  // Load live Freeway 1 + YouBike feeds on mount (powers Today, Twin, and Move) and refresh every 5 min while visible.
+  // Each feed can render as soon as it arrives and has its own request deadline.
   useEffect(() => {
-    const load = async () => {
-      if (document.hidden) return;
-      const [road, yb, nw] = await Promise.allSettled([
-        fetch('/api/live').then(async r => {
-          if (!r.ok) throw new Error('Freeway feed unavailable');
-          const body = await r.json() as Pick<Live, 'road'>;
-          if (!Array.isArray(body.road?.data) || !body.road.meta) throw new Error('Invalid freeway feed');
-          return body;
-        }),
-        fetch('https://apis.youbike.com.tw/json/station-yb2.json').then(r => r.json() as Promise<any[]>),
-        fetch('/api/news').then(r => r.json() as Promise<NewsPayload>),
-      ]);
-      const docks = yb.status === 'fulfilled' && Array.isArray(yb.value) ? parseYouBike(yb.value) : [];
-      setLive({
-        road: road.status === 'fulfilled' ? road.value.road : { data: [], meta: { source: 'Freeway Bureau VD (MOTC)', tier: 'unavailable', asOf: null } },
-        docks: { data: docks, meta: { source: 'YouBike 2.0 station feed', tier: docks.length ? 'live' : 'unavailable', asOf: docks.map(d => d.at).sort().at(-1) ?? null } },
+    const emptyRoad: Live['road'] = { data: [], meta: { source: 'Freeway Bureau VD (MOTC)', tier: 'unavailable', asOf: null } };
+    const emptyDocks: Live['docks'] = { data: [], meta: { source: 'YouBike 2.0 station feed', tier: 'unavailable', asOf: null } };
+    const applyDocks = (docks: Live['docks']) => setLive(prev => ({ ...prev, road: prev?.road ?? emptyRoad, docks }));
+    const stopRoad = pollFeed(async signal => {
+      const data = await fetchFeed<Pick<Live, 'road' | 'stationAqi'>>('/api/live', signal);
+      return { road: Array.isArray(data.road?.data) && data.road.meta ? data.road : emptyRoad, stationAqi: data.stationAqi };
+    }, data => setLive(prev => ({ docks: prev?.docks ?? emptyDocks, ...data })),
+    () => setLive(prev => ({ docks: prev?.docks ?? emptyDocks, road: emptyRoad,
+      stationAqi: prev?.stationAqi && { data: null, meta: { ...prev.stationAqi.meta, tier: 'unavailable' } },
+    })));
+    const stopDocks = pollFeed(async signal => {
+      const rows = await fetchFeed<unknown[]>('https://apis.youbike.com.tw/json/station-yb2.json', signal);
+      if (!Array.isArray(rows)) throw new Error('Invalid YouBike feed');
+      const now = Date.now();
+      const data = parseYouBike(rows).filter(d => {
+        const elapsed = now - Date.parse(d.at);
+        return elapsed >= 0 && elapsed < LOCAL_LIVE_MAX_AGE_MS;
       });
-      if (nw.status === 'fulfilled' && nw.value?.items) setNews(nw.value);
-    };
-    load();
-    const id = setInterval(load, 300000);
-    document.addEventListener('visibilitychange', load);
-    return () => { clearInterval(id); document.removeEventListener('visibilitychange', load); };
+      return data.length
+        ? { data, meta: { ...emptyDocks.meta, tier: 'live' as const, asOf: data.map(d => d.at).sort().at(-1) ?? null } }
+        : emptyDocks;
+    }, applyDocks, () => applyDocks(emptyDocks));
+    const stopNews = pollFeed(async signal => {
+      const result = await fetchFeed<NewsPayload>('/api/news', signal);
+      if (!Array.isArray(result?.items) || !result.meta || !result.stats) throw new Error('Invalid news feed');
+      return result;
+    }, setNews, () => setNews(prev => prev && { ...prev, meta: { ...prev.meta, tier: 'stale' } }));
+    return () => { stopRoad(); stopDocks(); stopNews(); };
   }, []);
 
-  // Heavy Twin layers (eco + Sentinel-2 NDVI grid + NbS field survey) load on first visit to Twin
-  useEffect(() => {
-    if (lens !== 'twin') return;
-    if (!eco) fetch('/data/eco.json').then(r => r.json() as Promise<Eco>).then(setEco).catch(() => {});
-    if (!ndvi) fetch('/data/ndvi.json').then(r => { if (!r.ok) throw new Error('Satellite layer unavailable'); return r.json() as Promise<Ndvi>; }).then(setNdvi).catch(() => {});
-    if (!nbs) fetch('/data/nbs.json').then(r => r.json() as Promise<NbsDataset>).then(setNbs).catch(() => {});
-  }, [lens, eco, ndvi, nbs]);
   const selectNbs = (id: string) => {
     setSelectedBuildingId(null);
     setSelectedNbsId(id);
@@ -840,14 +958,22 @@ export function App() {
     revealInspector();
   };
   const twin = useMemo(
-    () => ({ eco, ndvi, vegetationView, live, nbs, selectedNbsId, onSelectNbs: selectNbs, layers }),
-    [eco, ndvi, vegetationView, live, nbs, selectedNbsId, layers],
+    () => ({ campusLayers, eco, ndvi, vegetationView, live, nbs, selectedNbsId, onSelectNbs: selectNbs, layers }),
+    [campusLayers, eco, ndvi, vegetationView, live, nbs, selectedNbsId, layers],
   );
 
   useEffect(() => {
     const id = setInterval(() => setClock(taipei(new Date())), 30000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (!today) return;
+    const remaining = forecastExpiry(today) - Date.now();
+    if (!(remaining > 0 && remaining <= TODAY_MAX_AGE_MS)) return;
+    const id = setTimeout(() => setClock(taipei(new Date())), remaining);
+    return () => clearTimeout(id);
+  }, [today]);
 
   // Numeric lens shortcuts are scoped to the tablist, with Alt as the global modifier.
   useEffect(() => {
@@ -885,18 +1011,27 @@ export function App() {
   }, [l]);
 
   useEffect(() => {
-    const loadToday = () =>
-      fetch('/api/today', { cache: 'no-cache' })
-        .then(r => { if (!r.ok) throw new Error('Today feed unavailable'); return r.json() as Promise<Today>; })
-        .then(j => { setToday({ ...j, hourly: j.hourly ?? [], slots: j.slots ?? [], steady: j.steady ?? [], items: j.items ?? [] }); setTodayErr(false); }) // a browser-cached older payload may lack newer fields
-        .catch(() => setTodayErr(true));
-    loadToday();
-    const id = setInterval(loadToday, 300000);
-    fetch('/data/campus.json').then(r => r.json() as Promise<CampusData>).then(setCampus).catch(() => {});
-    fetch('/data/solar.json').then(r => r.json()).then(setSolar).catch(() => {});
-    fetch('/data/directory.json').then(r => r.json() as Promise<Directory>).then(setDir).catch(() => {});
-    return () => clearInterval(id);
+    const stopToday = pollFeed(async signal => {
+      const j = await fetchFeed<Today>('/api/today', signal, 'no-cache');
+      if (typeof j?.now !== 'string' || !Number.isFinite(Date.parse(j.now)) ||
+        !j.forecastMeta || !Array.isArray(j.items) || !Array.isArray(j.steady)) throw new Error('Invalid Today bulletin');
+      const hourly = hasHourlyPoints(j.hourly) ? j.hourly : [];
+      const forecastMeta = hourly.length ? j.forecastMeta : { ...j.forecastMeta, tier: 'unavailable' as const };
+      return { ...j, forecastMeta, hourly, slots: Array.isArray(j.slots) ? j.slots : [] };
+    }, j => { setToday(j); setTodayErr(false); }, () => setTodayErr(true));
+    return stopToday;
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchFeed<unknown>('/data/directory.json', controller.signal, dirAttempt ? 'no-cache' : undefined)
+      .then(data => {
+        if (!isDirectory(data)) throw new Error('Invalid directory');
+        if (!controller.signal.aborted) setDir(data);
+      })
+      .catch(() => { if (!controller.signal.aborted) setDirStatus('error'); });
+    return () => controller.abort();
+  }, [dirAttempt]);
 
   // On phone the map sits under the panel: bring it into view so the action has visible feedback.
   // A tap on the phone map opens the inspector far up the panel: bring it into view so the tap visibly does something.
@@ -906,8 +1041,32 @@ export function App() {
     inspectFromMap.current = false;
     revealInspector();
   }, [selectedBuildingId]);
-  const shownForLayers = useRef(false); // first layer toggle on phone reveals the map once, later ones don't yank the page
-  const showMap = () => { if (window.innerWidth < 900) document.getElementById('map')?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
+  const mapReturn = useRef<HTMLElement | null>(null);
+  const [hasMapReturn, setHasMapReturn] = useState(false);
+  useEffect(() => {
+    mapReturn.current = null;
+    setHasMapReturn(false);
+  }, [lens]);
+  const showMap = (trigger?: HTMLElement) => {
+    if (window.innerWidth >= 900) return;
+    mapReturn.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setHasMapReturn(true);
+    requestAnimationFrame(() => {
+      const region = document.getElementById('map-region');
+      region?.focus({ preventScroll: true });
+      region?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    });
+  };
+  const returnFromMap = () => {
+    const previous = mapReturn.current;
+    const target = previous?.isConnected && previous !== document.body
+      ? previous
+      : document.getElementById(`lens-tab-${lens}`);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    mapReturn.current = null;
+    setHasMapReturn(false);
+  };
   const focusBuilding = (id: string) => {
     setSelectedBuildingId(id);
     setQuery('');
@@ -919,10 +1078,10 @@ export function App() {
 
   const focusStop = (name: string | null) => {
     setSelectedStopName(prev => (prev === name ? null : name));
-    if (!name || !campus) return;
+    if (!name || !campus || name === selectedStopName) return;
     const s = campus.stops.features.find(f => f.properties.name === name);
     if (s) {
-      setFocusCoord(prev => ({ coord: s.geometry.coordinates, seq: (prev?.seq ?? 0) + 1 }));
+      setFocusCoord(prev => ({ coord: s.geometry.coordinates, stopRadius: true, seq: (prev?.seq ?? 0) + 1 }));
     }
   };
 
@@ -953,16 +1112,61 @@ export function App() {
       .slice(0, 6);
   }, [query, campus]);
 
+  const openSearchHit = (id: string) => {
+    focusBuilding(id);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.inspector .xbtn')?.focus());
+  };
   const tabs = useMemo(() => (['today', 'twin', 'power', 'move', 'find'] as Lens[]), []);
+
+  const mapFirst = lens === 'today' || lens === 'twin';
+  const mapRegion = (
+    <div key="map" className="map-col" id="map-region" tabIndex={-1} role="region" aria-label={l === 'en' ? 'Campus map' : '校園地圖'}>
+      <MapBoundary l={l}>
+        <Suspense fallback={<div id="map" className="map map-loading" role="status">{l === 'en' ? 'Loading map…' : '載入地圖中…'}</div>}>
+          <CampusMap
+            appearance={appearance}
+            lens={lens}
+            l={l}
+            campus={campus}
+            selectedBuildingId={selectedBuildingId}
+            onSelectBuilding={id => {
+              setSelectedNbsId(null);
+              if (id === selectedBuildingId) revealInspector();
+              else inspectFromMap.current = true;
+              focusBuilding(id);
+            }}
+            portfolioIds={portfolioIds}
+            selectedStopName={selectedStopName}
+            onSelectStop={focusStop}
+            focusCoord={focusCoord}
+            twin={twin}
+          />
+        </Suspense>
+      </MapBoundary>
+      {lens === 'twin' && (
+        <div className="chips" role="group" aria-label={l === 'en' ? 'Map layers' : '圖層'}>
+          {LAYERS.map(layer => (
+            <button key={layer.k} aria-pressed={layers.has(layer.k)} onClick={() => toggleLayer(layer.k)}>
+              {pick(layer.t, l)}
+            </button>
+          ))}
+        </div>
+      )}
+      {hasMapReturn && <button className="map-return" onClick={returnFromMap}>
+        {l === 'en' ? 'Back to campus details' : '返回校園資訊'}
+      </button>}
+      <NewsTicker news={news} l={l} />
+    </div>
+  );
 
   return (
     <div className="app">
-      <section className="panel">
+      <div className="app-head">
         <header className="bar">
           <div className="brand">中央大學 <span>NCU Twin</span></div>
           <div>
             <span className="clock">{clock.date} {clock.hm} TPE</span>
-            <button className="lang" onClick={() => setL(l === 'en' ? 'zh' : 'en')} aria-label="Language">
+            <button className="lang" onClick={() => setL(l === 'en' ? 'zh' : 'en')} aria-label={l === 'en' ? 'Switch to Traditional Chinese' : '切換英文'}>
               {l === 'en' ? <><b>EN</b> / 中</> : <>EN / <b>中</b></>}
             </button>
             <button
@@ -984,9 +1188,18 @@ export function App() {
         </header>
 
         <div className="nav-row">
-          <nav className="tabs" role="tablist">
+          <nav className="tabs" role="tablist" aria-label={l === 'en' ? 'Campus views' : '校園檢視'} onKeyDown={e => {
+            const current = tabs.indexOf(lens);
+            const next = e.key === 'ArrowRight' ? (current + 1) % tabs.length
+              : e.key === 'ArrowLeft' ? (current + tabs.length - 1) % tabs.length
+              : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : null;
+            if (next === null) return;
+            e.preventDefault();
+            setLens(tabs[next]);
+            document.getElementById(`lens-tab-${tabs[next]}`)?.focus();
+          }}>
             {tabs.map((k, i) => (
-              <button key={k} role="tab" aria-keyshortcuts={`Alt+${i + 1}`} aria-selected={lens === k} onClick={() => setLens(k)}>
+              <button key={k} id={`lens-tab-${k}`} role="tab" tabIndex={lens === k ? 0 : -1} aria-controls={`lens-panel-${k}`} aria-keyshortcuts={`Alt+${i + 1}`} aria-selected={lens === k} onClick={() => setLens(k)}>
                 {tr(k, l)}
               </button>
             ))}
@@ -997,18 +1210,28 @@ export function App() {
               className="search"
               value={query}
               onChange={e => setQuery(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Escape') setQuery(''); }}
-              placeholder={l === 'en' ? 'Jump to building…' : '快速跳至建物…'}
+              onKeyDown={e => {
+                if (e.key === 'Escape') setQuery('');
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && searchHits.length) {
+                  e.preventDefault();
+                  openSearchHit(searchHits[0].properties.id);
+                }
+              }}
+              placeholder={l === 'en' ? 'Search mapped buildings…' : '搜尋有地圖的建物…'}
               aria-label={l === 'en' ? 'Find campus building' : '搜尋校內建物'}
             />
           </div>
         </div>
 
+        {campusSnapshot.error && <SnapshotNotice message={['Campus map records unavailable.', '校園圖資暫時無法載入。']} retry={campusSnapshot.retry} l={l} />}
+        {query.trim() && campus && !searchHits.length && (
+          <p className="note" role="status">{l === 'en' ? 'No mapped building matches.' : '找不到符合的地圖建物。'}</p>
+        )}
         {searchHits.length > 0 && (
           <ul className="search-hits">
             {searchHits.map(f => (
               <li key={f.properties.id}>
-                <button onClick={() => focusBuilding(f.properties.id)}>
+                <button onClick={() => openSearchHit(f.properties.id)}>
                   <span>{f.properties.name}{(BUILDING_IDENTITIES.get(f.properties.id)?.en ?? f.properties.name_en) && ` · ${BUILDING_IDENTITIES.get(f.properties.id)?.en ?? f.properties.name_en}`}</span>
                   <small>{f.properties.area_m2} m²{f.properties.kwp ? ` · ${Math.round(f.properties.kwp)} kWp` : ''}</small>
                 </button>
@@ -1017,6 +1240,11 @@ export function App() {
           </ul>
         )}
 
+      </div>
+
+      {mapFirst && mapRegion}
+
+      <section key="details" className="panel">
         {selectedNbsId && nbs && (
           <NbsInspector
             dataset={nbs}
@@ -1035,17 +1263,35 @@ export function App() {
             dir={dir}
             inPortfolio={portfolioIds.has(selectedBuilding.properties.id)}
             onTogglePortfolio={togglePortfolio}
-            onClose={() => setSelectedBuildingId(null)}
+            onClose={() => {
+              setSelectedBuildingId(null);
+              document.querySelector<HTMLInputElement>('.search-wrap input')?.focus();
+            }}
             l={l}
           />
         )}
 
+        {tabs.filter(k => k !== lens).map(k => (
+          <div key={k} id={`lens-panel-${k}`} role="tabpanel" aria-labelledby={`lens-tab-${k}`} hidden />
+        ))}
+        <div id={`lens-panel-${lens}`} role="tabpanel" aria-labelledby={`lens-tab-${lens}`}>
         {lens === 'today' && (
           <TodayLens t={today} err={todayErr} campus={campus} live={live} news={news} onSelectBuilding={focusBuilding} l={l} />
         )}
+        {lens === 'twin' && ndviSnapshot.error && (
+          <div className="feed-notice">
+            <p role="status">{l === 'en' ? 'Satellite comparison unavailable.' : '衛星影像比較暫時無法載入。'}</p>
+            <button onClick={ndviSnapshot.retry}>{l === 'en' ? 'Retry' : '重試'}</button>
+          </div>
+        )}
+        {lens === 'twin' && ecoSnapshot.error && <SnapshotNotice message={['Water and wildlife records unavailable.', '水系與物種紀錄暫時無法載入。']} retry={ecoSnapshot.retry} l={l} />}
+        {lens === 'twin' && nbsSnapshot.error && <SnapshotNotice message={['Nature-based solutions survey unavailable.', '自然解方調查暫時無法載入。']} retry={nbsSnapshot.retry} l={l} />}
         {lens === 'twin' && (
           <TwinLens
             eco={eco}
+            campusLayers={campusLayers}
+            layerError={campusLayerSnapshot.error}
+            onRetryLayers={campusLayerSnapshot.retry}
             ndvi={ndvi}
             vegetationView={vegetationView}
             onVegetationView={setVegetationView}
@@ -1056,16 +1302,26 @@ export function App() {
             selectedNbsId={selectedNbsId}
             onSelectNbs={selectNbs}
             layers={layers}
-            onToggle={k => { toggleLayer(k); if (!shownForLayers.current) { shownForLayers.current = true; showMap(); } }}
-            onFocusCoord={coord => { setFocusCoord(prev => ({ coord, seq: (prev?.seq ?? 0) + 1 })); showMap(); }}
+            onFocusCoord={(coord, trigger) => { setFocusCoord(prev => ({ coord, seq: (prev?.seq ?? 0) + 1 })); showMap(trigger); }}
+            onShowMap={showMap}
             l={l}
           />
         )}
-        {lens === 'find' && <FindLens dir={dir} onFocusBuilding={id => { focusBuilding(id); showMap(); }} l={l} />}
+        {lens === 'find' && (
+          <FindLens
+            dir={dir} status={dirStatus}
+            hasFootprint={id => campus?.buildings.features.some(f => f.properties.id === id) === true}
+            onRetry={() => { setDirStatus('retrying'); setDirAttempt(n => n + 1); }}
+            onFocusBuilding={(id, trigger) => { focusBuilding(id); showMap(trigger); }}
+            l={l}
+          />
+        )}
         {lens === 'power' && (
           <PowerLens
             today={today}
-            solar={solar}
+            solar={solarSnapshot.data}
+            solarError={solarSnapshot.error}
+            retrySolar={solarSnapshot.retry}
             portfolioIds={portfolioIds}
             onTogglePortfolio={togglePortfolio}
             onSetPortfolio={ids => setPortfolioIds(new Set(ids))}
@@ -1077,12 +1333,19 @@ export function App() {
           <MoveLens
             clock={clock}
             selectedStopName={selectedStopName}
-            onSelectStop={focusStop}
+            onSelectStop={(name, trigger) => {
+              focusStop(name);
+              if (selectedStopName !== name) showMap(trigger);
+            }}
             live={live}
             onFocusCoord={coord => { setFocusCoord(prev => ({ coord, seq: (prev?.seq ?? 0) + 1 })); showMap(); }}
             l={l}
           />
         )}
+        {lens === 'today' && (
+          <button className="tomap" onClick={e => showMap(e.currentTarget)}>{l === 'en' ? '↑ Back to map' : '↑ 返回地圖'}</button>
+        )}
+        </div>
 
         <p className="note">
           {l === 'en'
@@ -1092,31 +1355,7 @@ export function App() {
         </p>
       </section>
 
-      <div className="map-col">
-        <MapBoundary l={l}>
-          <Suspense fallback={<div id="map" className="map map-loading" role="status">{l === 'en' ? 'Loading map…' : '載入地圖中…'}</div>}>
-            <CampusMap
-              appearance={appearance}
-              lens={lens}
-              l={l}
-              campus={campus}
-              selectedBuildingId={selectedBuildingId}
-              onSelectBuilding={id => {
-                setSelectedNbsId(null);
-                if (id === selectedBuildingId) revealInspector();
-                else inspectFromMap.current = true;
-                focusBuilding(id);
-              }}
-              portfolioIds={portfolioIds}
-              selectedStopName={selectedStopName}
-              onSelectStop={focusStop}
-              focusCoord={focusCoord}
-              twin={twin}
-            />
-          </Suspense>
-        </MapBoundary>
-        <NewsTicker news={news} l={l} />
-      </div>
+      {!mapFirst && mapRegion}
     </div>
   );
 }

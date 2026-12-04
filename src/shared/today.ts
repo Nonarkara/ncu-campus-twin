@@ -3,13 +3,14 @@
 import timetable from '../../data/timetable.json';
 import { CHECK_OPERATOR, routes, serviceDay, taipei, upcoming } from './transit';
 
-export type Tier = 'live' | 'forecast' | 'modeled' | 'schedule' | 'unavailable';
+export type Tier = 'live' | 'forecast' | 'modeled' | 'schedule' | 'stale' | 'unavailable';
 export interface Meta { source: string; tier: Tier; asOf: string | null }
 export interface Feed<T> { data: T | null; meta: Meta }
 
 export interface Forecast {
+  // Temperature is instantaneous. Open-Meteo timestamps interval values at the end of the preceding hour.
   time: string[]; precip: (number | null)[]; prob: (number | null)[]; temp: (number | null)[]; gust: (number | null)[]; uv: (number | null)[];
-  ghi?: (number | null)[]; // shortwave_radiation W/m², optional for backwards compatibility
+  ghi?: (number | null)[]; // shortwave_radiation W/m²
 }
 export interface HourlyPoint {
   time: string; hm: string; temp: number; precip: number; prob: number; gust: number; uv: number; ghi: number | null;
@@ -19,7 +20,7 @@ export interface Air { pm25: number; n: number; observedAt: string }
 export type Level = 'act' | 'watch';
 export interface Item {
   id: string; level: Level; title: [string, string]; detail: [string, string];
-  owner: string; by: string | null; rule: string; meta: Meta;
+  owner: string; by: string | null; validUntil?: string; rule: string; meta: Meta;
 }
 export interface Steady { id: string; label: [string, string]; value: [string, string]; meta: Meta }
 export interface Today { now: string; items: Item[]; steady: Steady[]; slots: Slot[]; hourly: HourlyPoint[]; forecastMeta: Meta }
@@ -32,11 +33,50 @@ export const RULES = {
   heat: { c: 36, src: 'CWA 高溫資訊 yellow: ≥36 °C' },
   gust: { ms: 17.2, src: 'Beaufort 8 (CWA 強風): gust ≥17.2 m/s' },
   uv: { idx: 8, src: 'CWA UV 過量級: index ≥8' },
-  pm25: { ug: 35.5, src: 'MOENV AQI orange band: PM2.5 ≥35.5 µg/m³' },
 };
+
+// The browser polls every five minutes. A saved bulletin can cover two missed refreshes.
+export const TODAY_MAX_AGE_MS = 15 * 60e3;
+const FORECAST_MAX_AGE_MS = 75 * 60e3; // hourly forecast slot, plus a bulletin refresh allowance
+export const PM25_MAX_AGE_MS = 2 * 3600e3;
+
+export function isRecent(asOf: string | null, nowMs: number, limit: number): boolean {
+  const age = typeof asOf === 'string' ? nowMs - Date.parse(asOf) : NaN;
+  return age >= 0 && age < limit;
+}
+
+export function hasCurrentForecast(bulletin: Today | null, nowMs: number): boolean {
+  return !!bulletin && isRecent(bulletin.now, nowMs, TODAY_MAX_AGE_MS) &&
+    bulletin.forecastMeta.tier === 'forecast' && nowMs >= Date.parse(bulletin.forecastMeta.asOf ?? '') &&
+    nowMs < forecastExpiry(bulletin);
+}
+
+export function forecastExpiry(bulletin: Today): number {
+  return Math.min(Date.parse(bulletin.now) + TODAY_MAX_AGE_MS, Date.parse(bulletin.forecastMeta.asOf ?? '') + 3600e3);
+}
+
+function isCurrentForecast(meta: Meta, nowMs: number): boolean {
+  return meta.tier === 'forecast' && isRecent(meta.asOf, nowMs, FORECAST_MAX_AGE_MS);
+}
+
+export function currentBulletinItems(bulletin: Today | null, nowMs: number): Item[] {
+  if (!bulletin || !isRecent(bulletin.now, nowMs, TODAY_MAX_AGE_MS)) return [];
+  return bulletin.items.filter(item => item && item.id !== 'pm25' && item.meta &&
+    isCurrentForecast(item.meta, nowMs) && (item.validUntil === undefined || Date.parse(item.validUntil) > nowMs));
+}
+
+const forecastHourEnd = (time: string) => new Date(Date.parse(`${time}:00+08:00`) + 3600e3).toISOString();
 
 const fmtH = (iso: string) => iso.slice(11, 16);
 const isReading = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+
+export function hasHourlyPoints(points: unknown): points is HourlyPoint[] {
+  return Array.isArray(points) && points.every(point =>
+    typeof point?.time === 'string' && typeof point.hm === 'string' &&
+    [point.temp, point.precip, point.prob, point.gust, point.uv].every(isReading) &&
+    (point.ghi === null || (isReading(point.ghi) && point.ghi >= 0))
+  );
+}
 
 export function buildToday(now: Date, fc: Feed<Forecast>, air: Feed<Air>): Today {
   const clock = taipei(now);
@@ -54,9 +94,12 @@ export function buildToday(now: Date, fc: Feed<Forecast>, air: Feed<Air>): Today
     const outdoorEnd = new Date(start + 12 * 3600e3).toISOString().slice(0, 16);
     const byTime = new Map(f.time.map((t, i) => [t, i]));
     const points = Array.from({ length: 24 }, (_, offset) => {
-      const time = new Date(start + offset * 3600e3).toISOString().slice(0, 16);
+      const slot = start + offset * 3600e3;
+      const time = new Date(slot).toISOString().slice(0, 16);
+      const end = new Date(slot + 3600e3).toISOString().slice(0, 16);
       const i = byTime.get(time) ?? -1;
-      return { time, hm: fmtH(time), temp: f.temp[i], precip: f.precip[i], prob: f.prob[i], gust: f.gust[i], uv: f.uv[i], ghi: f.ghi?.[i] };
+      const e = byTime.get(end) ?? -1;
+      return { time, hm: fmtH(time), temp: f.temp[i], precip: f.precip[e], prob: f.prob[e], gust: f.gust[e], uv: f.uv[e], ghi: f.ghi?.[e] };
     });
     for (const { time, hm, temp, precip, prob, gust, uv, ghi } of points) {
       if (!isReading(temp) || !isReading(precip) || !isReading(prob) || !isReading(gust) || !isReading(uv)) continue;
@@ -67,11 +110,14 @@ export function buildToday(now: Date, fc: Feed<Forecast>, air: Feed<Air>): Today
     // The console and solar estimate expect a contiguous 24-hour strip.
     const complete = hourly.length === 24;
     if (complete) forecastMeta = fc.meta;
-    const rain = points.flatMap(({ hm, precip }) => isReading(precip) ? [{ hm, precip }] : []);
+    const rain = points.flatMap(({ time, hm, precip }) => isReading(precip) ? [{ time, hm, precip }] : []);
     const day = rain.length === 24 ? rain.reduce((sum, point) => sum + point.precip, 0) : null;
     const peakRain = rain.reduce((peak, point) => point.precip > peak.precip ? point : peak, rain[0]);
-    if (peakRain && (peakRain.precip >= RULES.heavyRainHour.mm || (day !== null && day >= RULES.heavyRainDay.mm))) {
-      items.push({ id: 'rain-heavy', level: 'act', owner: ownerSafety, by: peakRain.hm, rule: peakRain.precip >= RULES.heavyRainHour.mm ? RULES.heavyRainHour.src : RULES.heavyRainDay.src, meta: fc.meta,
+    const heavyDay = day !== null && day >= RULES.heavyRainDay.mm;
+    if (peakRain && (peakRain.precip >= RULES.heavyRainHour.mm || heavyDay)) {
+      items.push({ id: 'rain-heavy', level: 'act', owner: ownerSafety, by: heavyDay ? null : peakRain.hm,
+        validUntil: heavyDay ? undefined : forecastHourEnd(peakRain.time),
+        rule: heavyDay ? RULES.heavyRainDay.src : RULES.heavyRainHour.src, meta: fc.meta,
         title: ['Heavy rain: check drains and low ground', '大雨：巡查排水與低窪處'],
         detail: [
           `${peakRain.precip.toFixed(0)} mm/h at ${peakRain.hm}${day === null ? '' : `; ${day.toFixed(0)} mm in 24 h`}`,
@@ -79,18 +125,18 @@ export function buildToday(now: Date, fc: Feed<Forecast>, air: Feed<Air>): Today
         ] });
     } else {
       const wet = points.find(p => p.time < outdoorEnd && isReading(p.precip) && p.precip >= RULES.outdoorRain.mm && isReading(p.prob) && p.prob >= RULES.outdoorRain.prob && p.hm >= '07:00' && p.hm <= '22:00');
-      if (wet && isReading(wet.precip)) items.push({ id: 'rain-outdoor', level: 'watch', owner: ownerOps, by: wet.hm, rule: RULES.outdoorRain.src, meta: fc.meta,
+      if (wet && isReading(wet.precip)) items.push({ id: 'rain-outdoor', level: 'watch', owner: ownerOps, by: wet.hm, validUntil: forecastHourEnd(wet.time), rule: RULES.outdoorRain.src, meta: fc.meta,
         title: ['Rain for outdoor activities', '戶外活動將遇雨'],
         detail: [`${wet.precip.toFixed(1)} mm/h at ${wet.hm}, ${wet.prob}% chance`, `${wet.hm} 雨量 ${wet.precip.toFixed(1)} mm，機率 ${wet.prob}%`] });
     }
     const hot = points.find(p => isReading(p.temp) && p.temp >= RULES.heat.c);
-    if (hot && isReading(hot.temp)) items.push({ id: 'heat', level: 'act', owner: ownerSafety, by: hot.hm, rule: RULES.heat.src, meta: fc.meta,
+    if (hot && isReading(hot.temp)) items.push({ id: 'heat', level: 'act', owner: ownerSafety, by: hot.hm, validUntil: forecastHourEnd(hot.time), rule: RULES.heat.src, meta: fc.meta,
       title: ['Heat: move PE and outdoor work indoors', '高溫：體育課與戶外作業移至室內'], detail: [`${hot.temp.toFixed(0)} °C at ${hot.hm}`, `${hot.hm} 氣溫 ${hot.temp.toFixed(0)} °C`] });
     const windy = points.find(p => isReading(p.gust) && p.gust >= RULES.gust.ms);
-    if (windy && isReading(windy.gust)) items.push({ id: 'gust', level: 'act', owner: ownerOps, by: windy.hm, rule: RULES.gust.src, meta: fc.meta,
+    if (windy && isReading(windy.gust)) items.push({ id: 'gust', level: 'act', owner: ownerOps, by: windy.hm, validUntil: forecastHourEnd(windy.time), rule: RULES.gust.src, meta: fc.meta,
       title: ['Strong wind: secure banners, tents, scaffolds', '強風：固定布條、帳篷與鷹架'], detail: [`Gusts ${windy.gust.toFixed(0)} m/s at ${windy.hm}`, `${windy.hm} 陣風 ${windy.gust.toFixed(0)} m/s`] });
     const sunny = points.find(p => isReading(p.uv) && p.uv >= RULES.uv.idx);
-    if (sunny && isReading(sunny.uv)) items.push({ id: 'uv', level: 'watch', owner: ownerSafety, by: sunny.hm, rule: RULES.uv.src, meta: fc.meta,
+    if (sunny && isReading(sunny.uv)) items.push({ id: 'uv', level: 'watch', owner: ownerSafety, by: sunny.hm, validUntil: forecastHourEnd(sunny.time), rule: RULES.uv.src, meta: fc.meta,
       title: ['High UV: shade for outdoor classes', '紫外線過量：戶外課程需遮蔭'], detail: [`UV ${sunny.uv.toFixed(0)} at ${sunny.hm}`, `${sunny.hm} 紫外線指數 ${sunny.uv.toFixed(0)}`] });
     const first = hourly[0];
     if (complete && first && day !== null) steady.push({ id: 'weather', label: ['Weather now', '目前天氣'], meta: fc.meta,
@@ -99,9 +145,7 @@ export function buildToday(now: Date, fc: Feed<Forecast>, air: Feed<Air>): Today
   }
 
   if (air.data && isReading(air.data.pm25) && air.data.pm25 >= 0) {
-    if (air.data.pm25 >= RULES.pm25.ug) items.push({ id: 'pm25', level: 'act', owner: ownerSafety, by: null, rule: RULES.pm25.src, meta: air.meta,
-      title: ['Poor air: move PE classes indoors', '空品不良：體育課移至室內'], detail: air.data.n ? [`PM2.5 ${air.data.pm25.toFixed(0)} µg/m³ (median of ${air.data.n} sensors)`, `PM2.5 ${air.data.pm25.toFixed(0)} µg/m³（${air.data.n} 個感測器中位數）`] : [`PM2.5 ${air.data.pm25.toFixed(0)} µg/m³ (model estimate)`, `PM2.5 ${air.data.pm25.toFixed(0)} µg/m³（模式推估）`] });
-    steady.push({ id: 'air', label: ['Air, PM2.5', '空品 PM2.5'], meta: air.meta, value: [`${air.data.pm25.toFixed(0)} µg/m³ · ${air.data.n ? `median of ${air.data.n} sensors` : 'model estimate'}`, `${air.data.pm25.toFixed(0)} µg/m³ · ${air.data.n ? `${air.data.n} 個感測器中位數` : '模式推估'}`] });
+    steady.push({ id: 'air', label: ['Campus PM2.5', '校園 PM2.5'], meta: air.meta, value: [`${air.data.pm25.toFixed(0)} µg/m³ · ${air.data.n ? `median of ${air.data.n} sensors` : 'model estimate'}`, `${air.data.pm25.toFixed(0)} µg/m³ · ${air.data.n ? `${air.data.n} 個感測器中位數` : '模式推估'}`] });
   }
 
   const day = serviceDay(clock);
