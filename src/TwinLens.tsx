@@ -8,10 +8,10 @@ import type { CampusData } from './shared/campus';
 import type { Directory } from './FindLens';
 import { NbsGallery, type NbsDataset } from './NbsInspector';
 
-import type { FeatureCollection, Polygon } from 'geojson';
+import type { FeatureCollection, LineString, Point, Polygon } from 'geojson';
 
 type L = 'en' | 'zh';
-export type Layer = 'green' | 'water' | 'bio' | 'flow' | 'b3d' | 'nbs';
+export type Layer = 'green' | 'water' | 'bio' | 'flow' | 'b3d' | 'nbs' | 'students';
 export const LAYERS: { k: Layer; t: [string, string] }[] = [
   { k: 'b3d', t: ['3D', '立體'] },
   { k: 'nbs', t: ['NbS', '自然解方'] },
@@ -19,6 +19,7 @@ export const LAYERS: { k: Layer; t: [string, string] }[] = [
   { k: 'water', t: ['Water', '水系'] },
   { k: 'flow', t: ['Flow', '交通'] },
   { k: 'bio', t: ['Wildlife', '物種'] },
+  { k: 'students', t: ['Students', '學生'] },
 ];
 
 const pick = (p: readonly [string, string], l: L) => (l === 'en' ? p[0] : p[1]);
@@ -53,10 +54,14 @@ const CLASS: Record<string, [string, string]> = {
 
 export interface Eco {
   meta: Meta & { fetchedAt?: string };
+  water: FeatureCollection<Polygon | LineString, { k: string; name?: string; osm?: string }>;
+  green: FeatureCollection<Polygon, { k?: string; name?: string }>;
+  roads: FeatureCollection<LineString, { k: string; name?: string }>;
   onCampusWater: { name: string; k: string }[];
   parking: { features: { properties: { k: string; capacity: number | null } }[] };
   bio: { records: number; species: number; byClass: Record<string, number>; datasets: Record<string, number>; years: [number, number]; pinned: number; pinRule: string;
-    top: { sci: string; vn: string | null; n: number }[] };
+    top: { sci: string; vn: string | null; n: number }[];
+    pins: FeatureCollection<Point, { sp: string; vn: string | null; cls: string; y: number; u: number; gbif: number }> };
 }
 type Variation = 'higher' | 'lower' | 'other';
 type CellCounts = { comparable: number; higher: number; lower: number; other: number };
@@ -72,11 +77,12 @@ export interface Ndvi {
   grid: FeatureCollection<Polygon, { v: number; p: number; d: number; shift?: Variation; repeated?: Variation | null }>;
 }
 
-export function TwinLens({ eco, ndvi, vegetationView, onVegetationView, live, campus, dir, nbs, selectedNbsId, onSelectNbs, layers, onToggle, onFocusCoord, l }: {
+export function TwinLens({ eco, ndvi, vegetationView, onVegetationView, live, campus, dir, nbs, selectedNbsId, onSelectNbs, layers, onToggle, onFocusCoord, studentsPlaying, setStudentsPlaying, l }: {
   eco: Eco | null; ndvi: Ndvi | null; vegetationView: VegetationView; onVegetationView: (view: VegetationView) => void;
   live: Live | null; campus: CampusData | null; dir: Directory | null;
   nbs: NbsDataset | null; selectedNbsId: string | null; onSelectNbs: (id: string) => void;
-  layers: Set<Layer>; onToggle: (k: Layer) => void; onFocusCoord?: (coord: [number, number]) => void; l: L;
+  layers: Set<Layer>; onToggle: (k: Layer) => void; onFocusCoord?: (coord: [number, number]) => void;
+  studentsPlaying: boolean; setStudentsPlaying: (playing: boolean) => void; l: L;
 }) {
   const delta = ndvi ? Math.round((ndvi.green_share_now - ndvi.green_share_prev) * 10) / 10 : null;
   const ndviShift = ndvi?.[vegetationView];
@@ -123,6 +129,18 @@ export function TwinLens({ eco, ndvi, vegetationView, onVegetationView, live, ca
           <button key={x.k} aria-pressed={layers.has(x.k)} onClick={() => onToggle(x.k)}>{pick(x.t, l)}</button>
         ))}
       </div>
+      {layers.has('students') && (
+        <div className="seg" role="group" aria-label={l === 'en' ? 'Student simulation' : '學生模擬'}>
+          <button
+            aria-pressed={studentsPlaying}
+            onClick={() => setStudentsPlaying(!studentsPlaying)}
+            className={studentsPlaying ? 'act' : ''}
+          >
+            {studentsPlaying ? (l === 'en' ? 'Pause' : '暫停') : (l === 'en' ? 'Play' : '播放')}
+          </button>
+          <span className="meta">{l === 'en' ? 'Student walkers on campus paths' : '校園路徑上的學生行走者'}</span>
+        </div>
+      )}
       {ndvi && ndviShift && (
         <div className="ndvi-bar">
           {repeatScene && layers.has('green') && (

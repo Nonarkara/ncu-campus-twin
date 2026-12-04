@@ -4,7 +4,10 @@ import type { Meta } from './today';
 
 export interface Dock { id: string; zh: string; en: string; capacity: number; bikes: number; free: number; lon: number; lat: number; at: string }
 export interface Flow { id: string; label: [string, string]; dir: 'S' | 'N'; kind: 'main' | 'exit'; lon: number; lat: number; speed: number | null; vph: number; at: string }
-export interface Live { docks: { meta: Meta; data: Dock[] }; road: { meta: Meta; data: Flow[] } }
+export interface Bus { id: string; route: string; dir: string; lon: number; lat: number; speed: number | null; stopId: string | null; at: string }
+export interface Warning { id: string; type: string; level: string; area: string; issuedAt: string; description: string }
+export interface Aqi { site: string; county: string; aqi: number; pm25: number; so2: number; co: number; o3: number; pm10: number; no2: number; no: number; nox: number; windSpeed: number; windDir: number; publishedAt: string }
+export interface Live { docks: { meta: Meta; data: Dock[] }; road: { meta: Meta; data: Flow[] }; bus: { meta: Meta; data: Bus[] }; warnings: { meta: Meta; data: Warning[] }; aqi: { meta: Meta; data: Aqi[] } }
 
 /** YouBike stations on or at the edge of campus (station_no from the YouBike feed, positions checked against OSM amenity=bicycle_rental). */
 export const DOCKS = ['500304001', '500304032', '500305053'];
@@ -23,12 +26,25 @@ export const VDS: { id: string; label: [string, string]; dir: 'S' | 'N'; kind: '
 /** Below this mainline speed the road is shown as slow (house rule; free flow here is ~100 km/h). */
 export const SLOW_KMH = 40;
 
-export function parseYouBike(rows: any[], ids = DOCKS): Dock[] {
+/** Raw YouBike 2.0 station row as served by apis.youbike.com.tw (only the fields we read). */
+export interface YouBikeRow {
+  station_no?: string;
+  name_tw?: string;
+  name_en?: string;
+  parking_spaces?: number;
+  available_spaces?: number;
+  empty_spaces?: number;
+  lng?: string | number;
+  lat?: string | number;
+  updated_at?: string;
+}
+
+export function parseYouBike(rows: YouBikeRow[], ids = DOCKS): Dock[] {
   return ids.flatMap(id => {
     const s = rows.find(r => r.station_no === id);
     if (!s || typeof s.parking_spaces !== 'number') return [];
-    return [{ id, zh: s.name_tw, en: s.name_en, capacity: s.parking_spaces, bikes: s.available_spaces, free: s.empty_spaces,
-      lon: +s.lng, lat: +s.lat, at: String(s.updated_at).replace(' ', 'T') + '+08:00' }];
+    return [{ id, zh: s.name_tw ?? '', en: s.name_en ?? '', capacity: s.parking_spaces, bikes: s.available_spaces ?? 0, free: s.empty_spaces ?? 0,
+      lon: +String(s.lng ?? 0), lat: +String(s.lat ?? 0), at: String(s.updated_at ?? '').replace(' ', 'T') + '+08:00' }];
   });
 }
 

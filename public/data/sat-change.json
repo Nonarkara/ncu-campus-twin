@@ -1,0 +1,491 @@
+{
+  "meta": {
+    "source": "Sentinel-2 L2A COGs (AWS) tile 51RUH",
+    "tier": "observed",
+    "fetchedAt": "2026-12-03T00:34:53.897Z",
+    "method": "Monthly best-scene (lowest cloud) → 20m indices (NDVI, NDBI, NDWI, BSI) → campus mean + month-over-month deltas",
+    "indices": {
+      "ndvi": "(NIR-Red)/(NIR+Red) vegetation health",
+      "ndbi": "(SWIR1-NIR)/(SWIR1+NIR) built-up density",
+      "ndwi": "(Green-NIR)/(Green+NIR) surface water (McFeeters)",
+      "bsi": "((SWIR1+Red)-(NIR+Blue))/((SWIR1+Red)+(NIR+Blue)) bare soil"
+    },
+    "resolution_m": 20,
+    "campus_grid": [
+      71,
+      43
+    ],
+    "months_analyzed": 12,
+    "caveat": "Cloud masking uses SCL classes 4-6 only. Single best scene per month; gaps possible. Interpretation thresholds are heuristic. Verify on ground before attributing cause."
+  },
+  "monthly": [
+    {
+      "month": "2025-12",
+      "date": "2025-12-10",
+      "cloud_pct": 28.397673,
+      "valid_cells": 1479,
+      "ndvi": {
+        "mean": 0.468,
+        "min": 0.027,
+        "max": 0.847
+      },
+      "ndbi": {
+        "mean": -0.108,
+        "min": -0.508,
+        "max": 0.494
+      },
+      "ndwi": {
+        "mean": -0.409,
+        "min": -0.768,
+        "max": 0.132
+      },
+      "bsi": {
+        "mean": -0.092,
+        "min": -0.479,
+        "max": 0.312
+      }
+    },
+    {
+      "month": "2026-01",
+      "date": "2026-01-14",
+      "cloud_pct": 5.510665,
+      "valid_cells": 1490,
+      "ndvi": {
+        "mean": 0.517,
+        "min": 0.032,
+        "max": 0.924
+      },
+      "ndbi": {
+        "mean": -0.095,
+        "min": -0.51,
+        "max": 0.569
+      },
+      "ndwi": {
+        "mean": -0.497,
+        "min": -0.85,
+        "max": 0.163
+      },
+      "bsi": {
+        "mean": -0.061,
+        "min": -0.522,
+        "max": 0.45
+      }
+    },
+    {
+      "month": "2026-02",
+      "date": "2026-02-13",
+      "cloud_pct": 6.282159,
+      "valid_cells": 1363,
+      "ndvi": {
+        "mean": 0.465,
+        "min": -0.064,
+        "max": 0.855
+      },
+      "ndbi": {
+        "mean": -0.062,
+        "min": -0.479,
+        "max": 0.529
+      },
+      "ndwi": {
+        "mean": -0.435,
+        "min": -0.774,
+        "max": 0.249
+      },
+      "bsi": {
+        "mean": -0.042,
+        "min": -0.418,
+        "max": 0.363
+      }
+    },
+    {
+      "month": "2026-03",
+      "date": "2026-03-15",
+      "cloud_pct": 10.753714,
+      "valid_cells": 1435,
+      "ndvi": {
+        "mean": 0.479,
+        "min": 0.004,
+        "max": 0.874
+      },
+      "ndbi": {
+        "mean": -0.09,
+        "min": -0.521,
+        "max": 0.47
+      },
+      "ndwi": {
+        "mean": -0.456,
+        "min": -0.796,
+        "max": 0.216
+      },
+      "bsi": {
+        "mean": -0.054,
+        "min": -0.427,
+        "max": 0.323
+      }
+    },
+    {
+      "month": "2026-04",
+      "date": "2026-04-14",
+      "cloud_pct": 12.450822,
+      "valid_cells": 1490,
+      "ndvi": {
+        "mean": 0.372,
+        "min": 0.02,
+        "max": 0.671
+      },
+      "ndbi": {
+        "mean": -0.057,
+        "min": -0.506,
+        "max": 0.392
+      },
+      "ndwi": {
+        "mean": -0.323,
+        "min": -0.565,
+        "max": 0.119
+      },
+      "bsi": {
+        "mean": -0.047,
+        "min": -0.331,
+        "max": 0.257
+      }
+    },
+    {
+      "month": "2026-05",
+      "date": "2026-05-31",
+      "cloud_pct": 9.553842,
+      "valid_cells": 1476,
+      "ndvi": {
+        "mean": 0.452,
+        "min": -0.412,
+        "max": 0.91
+      },
+      "ndbi": {
+        "mean": -0.029,
+        "min": -0.391,
+        "max": 0.525
+      },
+      "ndwi": {
+        "mean": -0.442,
+        "min": -0.818,
+        "max": 0.461
+      },
+      "bsi": {
+        "mean": 0.001,
+        "min": -0.421,
+        "max": 0.369
+      }
+    },
+    {
+      "month": "2026-06",
+      "date": "2026-06-03",
+      "cloud_pct": 22.336684,
+      "valid_cells": 1480,
+      "ndvi": {
+        "mean": 0.436,
+        "min": -0.258,
+        "max": 0.861
+      },
+      "ndbi": {
+        "mean": -0.025,
+        "min": -0.37,
+        "max": 0.511
+      },
+      "ndwi": {
+        "mean": -0.418,
+        "min": -0.792,
+        "max": 0.394
+      },
+      "bsi": {
+        "mean": -0.006,
+        "min": -0.385,
+        "max": 0.359
+      }
+    },
+    {
+      "month": "2026-07",
+      "date": "2026-07-03",
+      "cloud_pct": 28.365222,
+      "valid_cells": 3,
+      "ndvi": {
+        "mean": 0.441,
+        "min": 0.351,
+        "max": 0.529
+      },
+      "ndbi": {
+        "mean": -0.077,
+        "min": -0.118,
+        "max": -0.028
+      },
+      "ndwi": {
+        "mean": -0.451,
+        "min": -0.514,
+        "max": -0.376
+      },
+      "bsi": {
+        "mean": 0.037,
+        "min": 0.027,
+        "max": 0.053
+      }
+    },
+    {
+      "month": "2026-08",
+      "date": "2026-08-02",
+      "cloud_pct": 21.484011,
+      "valid_cells": 1485,
+      "ndvi": {
+        "mean": 0.49,
+        "min": -0.204,
+        "max": 0.914
+      },
+      "ndbi": {
+        "mean": -0.075,
+        "min": -0.433,
+        "max": 0.512
+      },
+      "ndwi": {
+        "mean": -0.457,
+        "min": -0.808,
+        "max": 0.409
+      },
+      "bsi": {
+        "mean": -0.046,
+        "min": -0.442,
+        "max": 0.345
+      }
+    },
+    {
+      "month": "2026-09",
+      "date": "2026-09-26",
+      "cloud_pct": 6.231147,
+      "valid_cells": 1441,
+      "ndvi": {
+        "mean": 0.453,
+        "min": 0.009,
+        "max": 0.861
+      },
+      "ndbi": {
+        "mean": -0.086,
+        "min": -0.425,
+        "max": 0.426
+      },
+      "ndwi": {
+        "mean": -0.423,
+        "min": -0.766,
+        "max": 0.168
+      },
+      "bsi": {
+        "mean": -0.049,
+        "min": -0.406,
+        "max": 0.321
+      }
+    },
+    {
+      "month": "2026-10",
+      "date": "2026-10-11",
+      "cloud_pct": 21.454726,
+      "valid_cells": 1469,
+      "ndvi": {
+        "mean": 0.474,
+        "min": 0.044,
+        "max": 0.867
+      },
+      "ndbi": {
+        "mean": -0.089,
+        "min": -0.446,
+        "max": 0.508
+      },
+      "ndwi": {
+        "mean": -0.447,
+        "min": -0.794,
+        "max": 0.173
+      },
+      "bsi": {
+        "mean": -0.055,
+        "min": -0.447,
+        "max": 0.342
+      }
+    },
+    {
+      "month": "2026-11",
+      "date": "2026-11-05",
+      "cloud_pct": 0.611972,
+      "valid_cells": 1447,
+      "ndvi": {
+        "mean": 0.494,
+        "min": -0.035,
+        "max": 0.873
+      },
+      "ndbi": {
+        "mean": -0.087,
+        "min": -0.443,
+        "max": 0.544
+      },
+      "ndwi": {
+        "mean": -0.46,
+        "min": -0.797,
+        "max": 0.277
+      },
+      "bsi": {
+        "mean": -0.05,
+        "min": -0.443,
+        "max": 0.408
+      }
+    }
+  ],
+  "changes": [
+    {
+      "from_month": "2025-12",
+      "to_month": "2026-01",
+      "ndvi_delta": 0.049,
+      "ndbi_delta": 0.013,
+      "ndwi_delta": -0.088,
+      "bsi_delta": 0.031,
+      "interpretation": {
+        "vegetation": "stable",
+        "builtup": "stable",
+        "water": "decreasing",
+        "bare_soil": "stable"
+      }
+    },
+    {
+      "from_month": "2026-01",
+      "to_month": "2026-02",
+      "ndvi_delta": -0.052,
+      "ndbi_delta": 0.033,
+      "ndwi_delta": 0.062,
+      "bsi_delta": 0.019,
+      "interpretation": {
+        "vegetation": "browning",
+        "builtup": "expanding",
+        "water": "increasing",
+        "bare_soil": "stable"
+      }
+    },
+    {
+      "from_month": "2026-02",
+      "to_month": "2026-03",
+      "ndvi_delta": 0.014,
+      "ndbi_delta": -0.028,
+      "ndwi_delta": -0.021,
+      "bsi_delta": -0.012,
+      "interpretation": {
+        "vegetation": "stable",
+        "builtup": "stable",
+        "water": "stable",
+        "bare_soil": "stable"
+      }
+    },
+    {
+      "from_month": "2026-03",
+      "to_month": "2026-04",
+      "ndvi_delta": -0.107,
+      "ndbi_delta": 0.033,
+      "ndwi_delta": 0.133,
+      "bsi_delta": 0.007,
+      "interpretation": {
+        "vegetation": "browning",
+        "builtup": "expanding",
+        "water": "increasing",
+        "bare_soil": "stable"
+      }
+    },
+    {
+      "from_month": "2026-04",
+      "to_month": "2026-05",
+      "ndvi_delta": 0.08,
+      "ndbi_delta": 0.028,
+      "ndwi_delta": -0.119,
+      "bsi_delta": 0.048,
+      "interpretation": {
+        "vegetation": "greening",
+        "builtup": "stable",
+        "water": "decreasing",
+        "bare_soil": "stable"
+      }
+    },
+    {
+      "from_month": "2026-05",
+      "to_month": "2026-06",
+      "ndvi_delta": -0.016,
+      "ndbi_delta": 0.004,
+      "ndwi_delta": 0.024,
+      "bsi_delta": -0.007,
+      "interpretation": {
+        "vegetation": "stable",
+        "builtup": "stable",
+        "water": "stable",
+        "bare_soil": "stable"
+      }
+    },
+    {
+      "from_month": "2026-06",
+      "to_month": "2026-07",
+      "ndvi_delta": 0.005,
+      "ndbi_delta": -0.052,
+      "ndwi_delta": -0.033,
+      "bsi_delta": 0.043,
+      "interpretation": {
+        "vegetation": "stable",
+        "builtup": "receding",
+        "water": "stable",
+        "bare_soil": "stable"
+      }
+    },
+    {
+      "from_month": "2026-07",
+      "to_month": "2026-08",
+      "ndvi_delta": 0.049,
+      "ndbi_delta": 0.002,
+      "ndwi_delta": -0.006,
+      "bsi_delta": -0.083,
+      "interpretation": {
+        "vegetation": "stable",
+        "builtup": "stable",
+        "water": "stable",
+        "bare_soil": "covering"
+      }
+    },
+    {
+      "from_month": "2026-08",
+      "to_month": "2026-09",
+      "ndvi_delta": -0.037,
+      "ndbi_delta": -0.011,
+      "ndwi_delta": 0.034,
+      "bsi_delta": -0.003,
+      "interpretation": {
+        "vegetation": "stable",
+        "builtup": "stable",
+        "water": "stable",
+        "bare_soil": "stable"
+      }
+    },
+    {
+      "from_month": "2026-09",
+      "to_month": "2026-10",
+      "ndvi_delta": 0.021,
+      "ndbi_delta": -0.003,
+      "ndwi_delta": -0.024,
+      "bsi_delta": -0.006,
+      "interpretation": {
+        "vegetation": "stable",
+        "builtup": "stable",
+        "water": "stable",
+        "bare_soil": "stable"
+      }
+    },
+    {
+      "from_month": "2026-10",
+      "to_month": "2026-11",
+      "ndvi_delta": 0.02,
+      "ndbi_delta": 0.002,
+      "ndwi_delta": -0.013,
+      "bsi_delta": 0.005,
+      "interpretation": {
+        "vegetation": "stable",
+        "builtup": "stable",
+        "water": "stable",
+        "bare_soil": "stable"
+      }
+    }
+  ]
+}

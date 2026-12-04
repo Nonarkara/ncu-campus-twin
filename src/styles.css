@@ -265,7 +265,7 @@ details.off ul { list-style: none; padding: 0; }
 .hero .act { color: var(--amber); }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 0 8px; }
 .chips button { border: 1px solid var(--line-hi); background: var(--bg); padding: 4px 8px; font-size: var(--t-micro); color: var(--dim); min-height: 32px; }
-.chips button small { color: inherit; opacity: .78; margin-left: 3px; }
+.chips button small { color: inherit; margin-left: 3px; }
 .chips button[aria-pressed='true'] { background: var(--tyrian); color: var(--tyrian-ink); border-color: var(--tyrian); font-weight: 500; }
 .steady b .act, .steady b.act { color: var(--amber); }
 .steady i { color: var(--dim); font-size: var(--t-micro); }

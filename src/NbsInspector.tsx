@@ -157,7 +157,7 @@ export function NbsGallery({
             onClick={() => onSelect(it.id)}
             title={pick(it.title, l)}
           >
-            <img src={it.src} alt={pick(it.title, l)} loading="lazy" />
+            <img src={it.src} alt="" loading="lazy" />
             {it.coord && <i className="nbs-pin" aria-label={l === 'en' ? 'Pinned on map' : '已標點於地圖'} />}
             <span>{pick(it.title, l)}</span>
           </button>

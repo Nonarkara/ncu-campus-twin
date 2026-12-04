@@ -35,6 +35,20 @@ export interface StopFeature {
   geometry: { type: 'Point'; coordinates: [number, number] };
 }
 
+export interface CampusPolygon {
+  type: 'Feature';
+  properties: { name: string; name_en: string; osm: string };
+  geometry: { type: 'MultiPolygon'; coordinates: number[][][][] };
+}
+
+export interface ContextFeature {
+  type: 'Feature';
+  properties: { k?: string; name?: string };
+  geometry:
+    | { type: 'LineString'; coordinates: [number, number][] }
+    | { type: 'Polygon'; coordinates: number[][][] };
+}
+
 export interface CampusData {
   meta: {
     source: string;
@@ -42,9 +56,9 @@ export interface CampusData {
     fetchedAt: string;
     heights?: { source: string; tier: string; fetchedAt: string; matched_nlsc: number; matched_osm_floors: number; unknown: number };
   };
-  campus: any;
+  campus: CampusPolygon;
   buildings: { type: 'FeatureCollection'; features: BuildingFeature[] };
-  context: any;
+  context: { type: 'FeatureCollection'; features: ContextFeature[] };
   stops: { type: 'FeatureCollection'; features: StopFeature[] };
 }
 

@@ -1,6 +1,6 @@
 import { initialAppearance, saveAppearance } from './shared/appearance';
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import type { Today, Meta } from './shared/today';
+import type { Today, Meta, Tier } from './shared/today';
 import { CHECK_OPERATOR, SERVICE_LABELS, routes, scheduledRows, serviceDay, taipei, upcoming } from './shared/transit';
 import {
   MICROGRID_LOI,
@@ -21,14 +21,16 @@ import {
   polygonCentroid,
   type BuildingFeature,
   type CampusData,
+  type ContextFeature,
 } from './shared/campus';
 import timetable from '../data/timetable.json';
 import serviceCalendar from '../data/service-calendar.json';
 import { TwinLens, type Eco, type Ndvi, type Layer, type VegetationView } from './TwinLens';
+import { GroundLens, type Chm, type Lst } from './GroundLens';
 import { FindLens, type Directory } from './FindLens';
 import type { Lens } from './CampusMap';
 import { MapBoundary } from './MapBoundary';
-import { DOCK_EN, SLOW_KMH, parseYouBike, type Live } from './shared/live';
+import { DOCK_EN, SLOW_KMH, parseYouBike, type Live, type YouBikeRow } from './shared/live';
 import type { NewsPayload } from './shared/news';
 import { HeadwayStrip, HourlyStrip, IslandChart, SolarSeasons, type SolarSeason, type MetricKey } from './Charts';
 import { NewsCorpusPanel, NewsTicker } from './NewsWire';
@@ -41,6 +43,7 @@ type L = 'en' | 'zh';
 const T = {
   today: ['Today', '今日'],
   twin: ['Twin', '孿生'],
+  ground: ['Ground', '地表'],
   find: ['Find', '查詢'],
   power: ['Microgrid', '微電網'],
   move: ['Move', '交通'],
@@ -57,6 +60,7 @@ const T = {
 
 const tr = (k: keyof typeof T, l: L) => T[k][l === 'en' ? 0 : 1];
 const pick = (p: readonly [string, string] | string, l: L) => (typeof p === 'string' ? p : l === 'en' ? p[0] : p[1]);
+const n0 = (v: number) => v.toLocaleString('en-US');
 const TIER: Record<string, string> = { live: '即時', forecast: '預報', modeled: '模式', schedule: '班表', unavailable: '無資料' };
 
 function age(iso: string | null, l: L) {
@@ -290,6 +294,86 @@ function TodayLens({
     });
   }
 
+  // Live bus alerts: buses near campus with delays or off-route
+  const busAlerts = live?.bus.data.filter(b => b.speed !== null && b.speed < 10) ?? [];
+  if (busAlerts.length > 0 && live) {
+    liveItems.push({
+      id: 'bus-delay',
+      level: 'watch',
+      owner: '公路總局/公車業者',
+      by: null,
+      rule: 'House rule: bus speed < 10 km/h near campus',
+      meta: live.bus.meta,
+      title: ['Bus moving slowly near campus', '校園附近公車行駛緩慢'],
+      detail: [
+        busAlerts.slice(0, 3).map(b => `${b.route}: ${b.speed} km/h`).join(' · ') + (busAlerts.length > 3 ? ' …' : ''),
+        busAlerts.slice(0, 3).map(b => `${b.route}: ${b.speed} km/h`).join('・') + (busAlerts.length > 3 ? ' …' : ''),
+      ],
+    });
+  }
+
+  // CWA warnings & earthquakes
+  const cwaWarnings = live?.warnings.data ?? [];
+  if (cwaWarnings.length > 0 && live) {
+    cwaWarnings.forEach((w, i) => {
+      liveItems.push({
+        id: `cwa-warning-${w.id ?? i}`,
+        level: 'act',
+        owner: '氣象署 CWB',
+        by: w.issuedAt ? w.issuedAt.slice(0, 16).replace('T', ' ') : null,
+        rule: `CWA ${w.type ?? 'warning'}: ${w.level ?? ''}`,
+        meta: live.warnings.meta,
+        title: [w.description ?? `CWA ${w.type ?? 'warning'}`, w.description ?? `氣象署 ${w.type ?? '警特報'}`],
+        detail: [
+          `${w.area ?? '未知區域'} · ${w.level ?? '未知等級'}`,
+          `${w.area ?? '未知區域'} · ${w.level ?? '未知等級'}`,
+        ],
+      });
+    });
+  }
+
+// Haversine distance in km
+function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+  return Math.round(2 * R * Math.asin(Math.sqrt(a)) * 10) / 10;
+}
+
+// Campus center coordinates
+const CAMPUS_LAT = 24.9684;
+const CAMPUS_LON = 121.1916;
+
+// Known MOENV station coordinates (approximate)
+const STATION_COORDS: Record<string, [number, number]> = {
+  '中壢': [24.955, 121.225],
+  '平鎮': [24.945, 121.218],
+  '龍潭': [24.875, 121.218],
+};
+
+// MOENV AQI alerts (PM2.5 > 35.5 μg/m³ = orange band)
+const aqiAlerts = live?.aqi.data.filter(a => a.pm25 > 35.5) ?? [];
+if (aqiAlerts.length > 0 && live) {
+  aqiAlerts.forEach((a, i) => {
+    const coords = STATION_COORDS[a.site] ?? [0, 0];
+    const distKm = coords[0] !== 0 ? haversineKm(CAMPUS_LAT, CAMPUS_LON, coords[0], coords[1]) : null;
+    liveItems.push({
+      id: `aqi-alert-${a.site ?? i}`,
+      level: 'act',
+      owner: '環境部 MOENV',
+      by: a.publishedAt ? a.publishedAt.slice(0, 16).replace('T', ' ') : null,
+      rule: 'MOENV AQI orange: PM2.5 > 35.5 μg/m³',
+      meta: live.aqi.meta,
+      title: ['Poor air quality: PM2.5 elevated', '空氣品質不良：PM2.5 過高'],
+      detail: [
+        `${a.site} PM2.5 ${a.pm25} μg/m³ · AQI ${a.aqi}${distKm !== null ? ` · ~${distKm} km from campus` : ''}`,
+        `${a.site} PM2.5 ${a.pm25} μg/m³ · AQI ${a.aqi}${distKm !== null ? ` · 距校園約 ${distKm} km` : ''}`,
+      ],
+    });
+  });
+}
+
   const act = liveItems.filter(i => i.level === 'act').length;
   const pv250Today = todayPvKwh(MICROGRID_LOI.plannedPvKwp, t.hourly);
   const anchorKeys = ['way/268824891', 'way/268841454', 'way/202690841', 'way/217833430', 'way/202805788', 'way/270806669'];
@@ -337,12 +421,20 @@ function TodayLens({
           </div>
           <HourlyStrip hourly={t.hourly} metric={metric} l={l} />
           {pv250Today !== null && (
-            <p className="meta">
-              {l === 'en'
-                ? `250 kWp planned array: ~${pv250Today.toLocaleString()} kWh next 24 h · `
-                : `250 kWp 規劃案場未來 24 時預估 ~${pv250Today.toLocaleString()} kWh · `}
-              <MetaLine m={t.forecastMeta} l={l} />
-            </p>
+            <>
+              <p className="meta">
+                {l === 'en'
+                  ? `250 kWp planned array: ~${pv250Today.toLocaleString()} kWh next 24 h · `
+                  : `250 kWp 規劃案場未來 24 時預估 ~${pv250Today.toLocaleString()} kWh · `}
+                <MetaLine m={t.forecastMeta} l={l} />
+              </p>
+              <p className="meta">
+                {l === 'en'
+                  ? `≈${(pv250Today * 0.474 / 1000).toFixed(2)} t CO₂e avoided (MOEA 0.474 kg/kWh)`
+                  : `≈${(pv250Today * 0.474 / 1000).toFixed(2)} 公噸 CO₂e 減排 (經部 0.474 kg/kWh)`}
+                <MetaLine m={{ source: 'MOEA 2024 grid emission factor', tier: 'modeled', asOf: '2024' }} l={l} />
+              </p>
+            </>
           )}
         </div>
       )}
@@ -412,6 +504,20 @@ function TodayLens({
 
 interface SolarB { id: string; name: string | null; name_en: string | null; kwp: number; kwh_yr: number; area_m2: number }
 
+interface SolarMeta {
+  source: string; tier: Tier; fetchedAt: string;
+  assumptions: {
+    usableRoof: number; usableRoofLow: number; kwpPerM2: number; pr: number;
+    minAreaM2: number; storeyM: number; ghi_kwh_m2_yr: number; note: string;
+  };
+}
+interface SolarData {
+  meta: SolarMeta;
+  total_kwp: number; total_kwp_low: number; total_kwh_yr: number;
+  planned_kwp: number; planned_source: string;
+  buildings: SolarB[];
+}
+
 function PowerLens({
   today,
   solar,
@@ -422,7 +528,7 @@ function PowerLens({
   l,
 }: {
   today: Today | null;
-  solar: any;
+  solar: SolarData | null;
   portfolioIds: Set<string>;
   onTogglePortfolio: (id: string) => void;
   onSetPortfolio: (ids: string[]) => void;
@@ -616,6 +722,7 @@ function MoveLens({
   onSelectStop,
   live,
   onFocusCoord,
+  eco,
   l,
 }: {
   clock: ReturnType<typeof taipei>;
@@ -623,6 +730,7 @@ function MoveLens({
   onSelectStop: (name: string) => void;
   live: Live | null;
   onFocusCoord: (coord: [number, number]) => void;
+  eco: Eco | null;
   l: L;
 }) {
   const { hm } = clock;
@@ -632,6 +740,14 @@ function MoveLens({
   const nextTaipei = taipeiUp[0];
   const nextTaipeiMin = nextTaipei ? minutesUntil(hm, nextTaipei[2]) : null;
   const mainRoad = live?.road.data.filter(f => f.kind === 'main') ?? [];
+
+  // Parking inventory from OSM (eco.json)
+  const parkingLots = eco?.parking.features.filter(f => f.properties.k === 'parking' && f.properties.capacity !== null) ?? [];
+  const motoLots = eco?.parking.features.filter(f => f.properties.k === 'motorcycle_parking' && f.properties.capacity !== null) ?? [];
+  const bikeLots = eco?.parking.features.filter(f => f.properties.k === 'bicycle_parking' && f.properties.capacity !== null) ?? [];
+  const carKnown = parkingLots.length;
+  const motoKnown = motoLots.length;
+  const bikeCap = bikeLots.reduce((s, f) => s + (f.properties.capacity ?? 0), 0);
 
   const block = (k: keyof typeof routes, label: [string, string]) => {
     const { rows: schedule, col } = routes[k];
@@ -726,11 +842,11 @@ function MoveLens({
         {block('toTaipei', ['9025A → Taipei, at NCU stop', '9025A 往臺北，中大站約'])}
         {block('toHSR', ['172 / 173 → HSR Taoyuan', '172 / 173 往高鐵桃園站'])}
         {block('toCampus', ['132 / 133 Zhongli → NCU', '132 / 133 中壢 → 中大'])}
-        {mainRoad.length > 0 && live && (
+        {(mainRoad.length > 0 || (live && live.docks.data.length > 0)) && live && (
           <li>
-            <span>{l === 'en' ? 'Freeway 1 (9025A corridor)' : '國道 1 號（9025A 路廊）'}</span>
+            <span>{l === 'en' ? 'Live corridor (Freeway 1 / YouBike)' : '即時走廊（國道 1 號 / YouBike）'}</span>
             <b>
-              {mainRoad.map((f, i) => (
+              {mainRoad.length > 0 && mainRoad.map((f, i) => (
                 <Fragment key={f.id}>
                   {i > 0 && ' · '}
                   <button className={`inline-jump ${f.speed !== null && f.speed < SLOW_KMH ? 'act' : ''}`}
@@ -738,16 +854,9 @@ function MoveLens({
                     {f.dir === 'S' ? (l === 'en' ? 'S ' : '南 ') : (l === 'en' ? 'N ' : '北 ')}{f.speed ?? '—'}
                   </button>
                 </Fragment>
-              ))} km/h
-            </b>
-            <small><MetaLine m={live.road.meta} l={l} /></small>
-          </li>
-        )}
-        {live && live.docks.data.length > 0 && (
-          <li>
-            <span>{l === 'en' ? 'YouBike docks' : 'YouBike 場站'}</span>
-            <b>
-              {live.docks.data.map((d, i) => (
+              ))}
+              {mainRoad.length > 0 && live.docks.data.length > 0 && ' · '}
+              {live.docks.data.length > 0 && live.docks.data.map((d, i) => (
                 <Fragment key={d.id}>
                   {i > 0 && ' · '}
                   <button className={`inline-jump ${d.bikes <= 2 ? 'act' : ''}`} onClick={() => onFocusCoord([d.lon, d.lat])}>
@@ -756,7 +865,42 @@ function MoveLens({
                 </Fragment>
               ))}
             </b>
-            <small><MetaLine m={live.docks.meta} l={l} /></small>
+            <small>
+              {mainRoad.length > 0 && <><MetaLine m={live.road.meta} l={l} /></>}
+              {mainRoad.length > 0 && live.docks.data.length > 0 && ' · '}
+              {live.docks.data.length > 0 && <><MetaLine m={live.docks.meta} l={l} /></>}
+            </small>
+          </li>
+        )}
+        {live && live.bus.data.length > 0 && (
+          <li>
+            <span>{l === 'en' ? 'Live buses near campus' : '校園附近即時公車'}</span>
+            <b>
+              {live.bus.data.slice(0, 5).map((b, i) => (
+                <Fragment key={b.id ?? i}>
+                  {i > 0 && ' · '}
+                  <button className="inline-jump" onClick={() => onFocusCoord([b.lon, b.lat])}>
+                    {b.route} {b.speed !== null ? `${b.speed} km/h` : '—'}
+                  </button>
+                </Fragment>
+              ))}
+            </b>
+            <small><MetaLine m={live.bus.meta} l={l} /></small>
+          </li>
+        )}
+        {eco && (
+          <li>
+            <span>{l === 'en' ? 'Parking (mapped in OSM)' : '停車區（OSM 已標註）'}</span>
+            <b>
+              {n0(parkingLots.length)} {l === 'en' ? 'car' : '汽車'} · {n0(motoLots.length)} {l === 'en' ? 'scooter' : '機車'} ·{' '}
+              {bikeCap !== null ? `${n0(bikeCap)} ${l === 'en' ? 'bike' : '自行車'}` : (l === 'en' ? 'bike spaces unpublished' : '自行車位數未標註')}
+            </b>
+            <small>
+              <MetaLine m={{ source: 'OpenStreetMap', tier: 'modeled', asOf: eco.meta.fetchedAt ?? null }} l={l} />
+              {(carKnown === 0 || motoKnown === 0) && (l === 'en'
+                ? ` · lot sizes not tagged for ${carKnown === 0 ? 'cars' : ''}${carKnown === 0 && motoKnown === 0 ? ' / ' : ''}${motoKnown === 0 ? 'scooters' : ''}`
+                : ` · ${carKnown === 0 ? '汽車' : ''}${carKnown === 0 && motoKnown === 0 ? '、' : ''}${motoKnown === 0 ? '機車' : ''}格數未由 OSM 標註`)}
+            </small>
           </li>
         )}
       </ul>
@@ -780,7 +924,7 @@ export function App() {
   const [today, setToday] = useState<Today | null>(null);
   const [todayErr, setTodayErr] = useState(false);
   const [campus, setCampus] = useState<CampusData | null>(null);
-  const [solar, setSolar] = useState<any>(null);
+  const [solar, setSolar] = useState<SolarData | null>(null);
 
   const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null);
   const [selectedStopName, setSelectedStopName] = useState<string | null>(null);
@@ -789,33 +933,57 @@ export function App() {
   const [query, setQuery] = useState('');
   const [eco, setEco] = useState<Eco | null>(null);
   const [ndvi, setNdvi] = useState<Ndvi | null>(null);
+  const [chm, setChm] = useState<Chm | null>(null);
+  const [lst, setLst] = useState<Lst | null>(null);
   const [vegetationView, setVegetationView] = useState<VegetationView>('latest');
   const [nbs, setNbs] = useState<NbsDataset | null>(null);
   const [selectedNbsId, setSelectedNbsId] = useState<string | null>(null);
-  const [live, setLive] = useState<Live | null>(null);
+  const [live, setLive] = useState<Live | null>(() => ({
+  docks: { data: [], meta: { source: 'YouBike 2.0', tier: 'unavailable' as const, asOf: null } },
+  road: { data: [], meta: { source: 'Freeway Bureau VD', tier: 'unavailable' as const, asOf: null } },
+  bus: { data: [], meta: { source: 'TDX PTX', tier: 'unavailable' as const, asOf: null } },
+  warnings: { data: [], meta: { source: 'CWA', tier: 'unavailable' as const, asOf: null } },
+  aqi: { data: [], meta: { source: 'MOENV', tier: 'unavailable' as const, asOf: null } },
+}));
   const [news, setNews] = useState<NewsPayload | null>(null);
   const [dir, setDir] = useState<Directory | null>(null);
   const [layers, setLayers] = useState<Set<Layer>>(() => new Set<Layer>(['b3d', 'nbs', 'green', 'water', 'flow']));
   const toggleLayer = (k: Layer) => setLayers(prev => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
 
-  // Load live Freeway 1 + YouBike feeds on mount (powers Today, Twin, and Move) and refresh every 5 min while visible.
+  // Student simulation: walkers on OSM paths inside campus
+  const [studentsPlaying, setStudentsPlaying] = useState(false);
+  const [studentWalkers, setStudentWalkers] = useState<{ id: string; path: [number, number][]; progress: number; speed: number; role: 'student' | 'staff'; at: string }[]>([]);
+
+  // Load live feeds (Freeway 1, YouBike, TDX bus, CWA warnings, MOENV AQI) + news on mount, refresh every 5 min while visible.
   useEffect(() => {
     const load = async () => {
       if (document.hidden) return;
-      const [road, yb, nw] = await Promise.allSettled([
+      const [liveRes, yb, nw] = await Promise.allSettled([
         fetch('/api/live').then(async r => {
-          if (!r.ok) throw new Error('Freeway feed unavailable');
-          const body = await r.json() as Pick<Live, 'road'>;
-          if (!Array.isArray(body.road?.data) || !body.road.meta) throw new Error('Invalid freeway feed');
+          if (!r.ok) throw new Error('Live feed unavailable');
+          const body = await r.json() as Live;
+          if (!body.road?.data || !body.docks?.data || !body.bus?.data || !body.warnings?.data || !body.aqi?.data) {
+            throw new Error('Invalid live feed');
+          }
           return body;
         }),
-        fetch('https://apis.youbike.com.tw/json/station-yb2.json').then(r => r.json() as Promise<any[]>),
+        fetch('https://apis.youbike.com.tw/json/station-yb2.json').then(r => r.json() as Promise<YouBikeRow[]>),
         fetch('/api/news').then(r => r.json() as Promise<NewsPayload>),
       ]);
       const docks = yb.status === 'fulfilled' && Array.isArray(yb.value) ? parseYouBike(yb.value) : [];
+      const liveData = liveRes.status === 'fulfilled' ? liveRes.value : {
+        road: { data: [], meta: { source: 'Freeway Bureau VD (MOTC)', tier: 'unavailable' as const, asOf: null } },
+        docks: { data: [], meta: { source: 'YouBike 2.0', tier: 'unavailable' as const, asOf: null } },
+        bus: { data: [], meta: { source: 'TDX PTX', tier: 'unavailable' as const, asOf: null } },
+        warnings: { data: [], meta: { source: 'CWA', tier: 'unavailable' as const, asOf: null } },
+        aqi: { data: [], meta: { source: 'MOENV', tier: 'unavailable' as const, asOf: null } },
+      };
       setLive({
-        road: road.status === 'fulfilled' ? road.value.road : { data: [], meta: { source: 'Freeway Bureau VD (MOTC)', tier: 'unavailable', asOf: null } },
+        road: liveData.road,
         docks: { data: docks, meta: { source: 'YouBike 2.0 station feed', tier: docks.length ? 'live' : 'unavailable', asOf: docks.map(d => d.at).sort().at(-1) ?? null } },
+        bus: liveData.bus,
+        warnings: liveData.warnings,
+        aqi: liveData.aqi,
       });
       if (nw.status === 'fulfilled' && nw.value?.items) setNews(nw.value);
     };
@@ -826,9 +994,11 @@ export function App() {
   }, []);
 
   // Heavy Twin layers (eco + Sentinel-2 NDVI grid + NbS field survey) load on first visit to Twin
+  // eco also loads for Move (parking inventory) — same file, no second copy
   useEffect(() => {
-    if (lens !== 'twin') return;
+    if (lens !== 'twin' && lens !== 'move') return;
     if (!eco) fetch('/data/eco.json').then(r => r.json() as Promise<Eco>).then(setEco).catch(() => {});
+    if (lens !== 'twin') return;
     if (!ndvi) fetch('/data/ndvi.json').then(r => { if (!r.ok) throw new Error('Satellite layer unavailable'); return r.json() as Promise<Ndvi>; }).then(setNdvi).catch(() => {});
     if (!nbs) fetch('/data/nbs.json').then(r => r.json() as Promise<NbsDataset>).then(setNbs).catch(() => {});
   }, [lens, eco, ndvi, nbs]);
@@ -840,8 +1010,8 @@ export function App() {
     revealInspector();
   };
   const twin = useMemo(
-    () => ({ eco, ndvi, vegetationView, live, nbs, selectedNbsId, onSelectNbs: selectNbs, layers }),
-    [eco, ndvi, vegetationView, live, nbs, selectedNbsId, layers],
+    () => ({ eco, ndvi, vegetationView, live, nbs, selectedNbsId, onSelectNbs: selectNbs, layers, studentWalkers, studentsPlaying, setStudentsPlaying }),
+    [eco, ndvi, vegetationView, live, nbs, selectedNbsId, layers, studentWalkers, studentsPlaying],
   );
 
   useEffect(() => {
@@ -880,9 +1050,47 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // Student simulation: generate walkers on OSM paths inside campus, animate along paths
   useEffect(() => {
-    document.documentElement.lang = l === 'en' ? 'en' : 'zh-Hant';
-  }, [l]);
+    if (!campus) return;
+    const footpaths = campus.context.features.filter(
+      (f): f is ContextFeature & { geometry: { type: 'LineString'; coordinates: [number, number][] } } =>
+        f.geometry.type === 'LineString' && !!f.properties.k && ['footway', 'path', 'steps', 'cycleway'].includes(f.properties.k),
+    );
+    if (!footpaths.length) return;
+
+    // Pick a few paths for walkers
+    const paths = footpaths.slice(0, 8).map(f => f.geometry.coordinates);
+    const roles: ('student' | 'staff')[] = ['student', 'student', 'student', 'student', 'staff'];
+    const initialWalkers = paths.map((path: [number, number][], i: number) => ({
+      id: `walker-${i}`,
+      path,
+      progress: Math.random(),
+      speed: 0.0008 + Math.random() * 0.0006, // ~0.08-0.14% per frame
+      role: roles[i % roles.length],
+      at: new Date().toISOString(),
+    }));
+    setStudentWalkers(initialWalkers);
+  }, [campus]);
+
+  // Animation loop for student walkers
+  useEffect(() => {
+    if (!studentsPlaying || !studentWalkers.length) return;
+    let rafId: number;
+    const animate = () => {
+      setStudentWalkers(prev => prev.map(w => {
+        const nextProgress = w.progress + w.speed;
+        if (nextProgress >= 1) {
+          // Loop back to start
+          return { ...w, progress: 0, at: new Date().toISOString() };
+        }
+        return { ...w, progress: nextProgress, at: new Date().toISOString() };
+      }));
+      rafId = requestAnimationFrame(animate);
+    };
+    rafId = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(rafId);
+  }, [studentsPlaying, studentWalkers.length]);
 
   useEffect(() => {
     const loadToday = () =>
@@ -893,8 +1101,10 @@ export function App() {
     loadToday();
     const id = setInterval(loadToday, 300000);
     fetch('/data/campus.json').then(r => r.json() as Promise<CampusData>).then(setCampus).catch(() => {});
-    fetch('/data/solar.json').then(r => r.json()).then(setSolar).catch(() => {});
+    fetch('/data/solar.json').then(r => r.json() as Promise<SolarData>).then(setSolar).catch(() => {});
     fetch('/data/directory.json').then(r => r.json() as Promise<Directory>).then(setDir).catch(() => {});
+    fetch('/data/chm.json').then(r => r.json() as Promise<Chm>).then(setChm).catch(() => {});
+    fetch('/data/lst.json').then(r => r.json() as Promise<Lst>).then(setLst).catch(() => {});
     return () => clearInterval(id);
   }, []);
 
@@ -953,7 +1163,7 @@ export function App() {
       .slice(0, 6);
   }, [query, campus]);
 
-  const tabs = useMemo(() => (['today', 'twin', 'power', 'move', 'find'] as Lens[]), []);
+  const tabs = useMemo(() => (['today', 'twin', 'ground', 'power', 'move', 'find'] as Lens[]), []);
 
   return (
     <div className="app">
@@ -962,7 +1172,7 @@ export function App() {
           <div className="brand">中央大學 <span>NCU Twin</span></div>
           <div>
             <span className="clock">{clock.date} {clock.hm} TPE</span>
-            <button className="lang" onClick={() => setL(l === 'en' ? 'zh' : 'en')} aria-label="Language">
+            <button className="lang" onClick={() => setL(l === 'en' ? 'zh' : 'en')} aria-label={l === 'en' ? 'Switch language: EN / 中' : '切換語言：EN / 中'}>
               {l === 'en' ? <><b>EN</b> / 中</> : <>EN / <b>中</b></>}
             </button>
             <button
@@ -986,7 +1196,28 @@ export function App() {
         <div className="nav-row">
           <nav className="tabs" role="tablist">
             {tabs.map((k, i) => (
-              <button key={k} role="tab" aria-keyshortcuts={`Alt+${i + 1}`} aria-selected={lens === k} onClick={() => setLens(k)}>
+              <button
+                key={k}
+                role="tab"
+                aria-keyshortcuts={`Alt+${i + 1}`}
+                aria-selected={lens === k}
+                onClick={() => setLens(k)}
+                onKeyDown={e => {
+                  const tabCount = tabs.length;
+                  const currentIndex = tabs.indexOf(lens);
+                  let nextIndex = currentIndex;
+                  if (e.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabCount;
+                  else if (e.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabCount) % tabCount;
+                  else if (e.key === 'Home') nextIndex = 0;
+                  else if (e.key === 'End') nextIndex = tabCount - 1;
+                  else return;
+                  e.preventDefault();
+                  setLens(tabs[nextIndex]);
+                  // Roving focus: the arrow must carry focus with the selection, or the key looks dead.
+                  const next = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIndex];
+                  next?.focus();
+                }}
+              >
                 {tr(k, l)}
               </button>
             ))}
@@ -994,6 +1225,7 @@ export function App() {
           <div className="search-wrap">
             <input
               type="search"
+              role="searchbox"
               className="search"
               value={query}
               onChange={e => setQuery(e.target.value)}
@@ -1058,6 +1290,17 @@ export function App() {
             layers={layers}
             onToggle={k => { toggleLayer(k); if (!shownForLayers.current) { shownForLayers.current = true; showMap(); } }}
             onFocusCoord={coord => { setFocusCoord(prev => ({ coord, seq: (prev?.seq ?? 0) + 1 })); showMap(); }}
+            studentsPlaying={studentsPlaying}
+            setStudentsPlaying={setStudentsPlaying}
+            l={l}
+          />
+        )}
+        {lens === 'ground' && (
+          <GroundLens
+            ndvi={ndvi}
+            chm={chm}
+            lst={lst}
+            campus={campus}
             l={l}
           />
         )}
@@ -1080,6 +1323,7 @@ export function App() {
             onSelectStop={focusStop}
             live={live}
             onFocusCoord={coord => { setFocusCoord(prev => ({ coord, seq: (prev?.seq ?? 0) + 1 })); showMap(); }}
+            eco={eco}
             l={l}
           />
         )}

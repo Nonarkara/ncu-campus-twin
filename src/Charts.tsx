@@ -179,7 +179,7 @@ export function HeadwayStrip({
 }) {
   // Only render tracks that have times (compress empty ones)
   const activeTracks = tracks.filter(tr => tr.times.length > 0);
-  const W = 368, rowH = 14, padL = 50, padR = 8, padT = 4, padB = 15;
+  const W = 368, rowH = 10, padL = 48, padR = 6, padT = 3, padB = 12;
   const H = padT + activeTracks.length * rowH + padB;
   const startMin = 6 * 60;  // 06:00
   const endMin = 22 * 60;   // 22:00
@@ -202,17 +202,17 @@ export function HeadwayStrip({
         const y = padT + r * rowH + rowH / 2;
         return (
           <g key={tr.label}>
-            <text x={padL - 4} y={y + 2.5} textAnchor="end" className="ax">{tr.label}</text>
+            <text x={padL - 3} y={y + 2} textAnchor="end" className="ax" style={{fontSize: 9}}>{tr.label}</text>
             <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="var(--line)" strokeWidth="0.5" />
             {tr.times.map((tm, i) => {
               const past = toMin(tm) < nowMin;
               return (
                 <rect
                   key={`${tm}-${i}`}
-                  x={xOf(tm) - 1}
-                  y={y - (tr.highlight ? 4 : 3)}
-                  width={tr.highlight ? 3 : 2}
-                  height={tr.highlight ? 8 : 6}
+                  x={xOf(tm) - 0.75}
+                  y={y - (tr.highlight ? 3 : 2)}
+                  width={tr.highlight ? 2.5 : 1.5}
+                  height={tr.highlight ? 6 : 4}
                   fill={past ? 'var(--chart-past)' : tr.highlight ? 'var(--amber)' : 'var(--ink)'}
                 />
               );
@@ -222,11 +222,11 @@ export function HeadwayStrip({
       })}
 
       {nowInRange && (
-        <line x1={xOf(nowHm)} y1={padT - 2} x2={xOf(nowHm)} y2={H - padB + 2} stroke="var(--amber)" strokeWidth="1" />
+        <line x1={xOf(nowHm)} y1={padT - 1} x2={xOf(nowHm)} y2={H - padB + 1} stroke="var(--amber)" strokeWidth="0.75" />
       )}
 
       {['06:00', '10:00', '14:00', '18:00', '22:00'].map((tm, idx) => (
-        <text key={tm} x={xOf(tm)} y={H - 4} textAnchor={idx === 0 ? 'start' : idx === 4 ? 'end' : 'middle'} className="ax">
+        <text key={tm} x={xOf(tm)} y={H - 3} textAnchor={idx === 0 ? 'start' : idx === 4 ? 'end' : 'middle'} className="ax" style={{fontSize: 8}}>
           {tm.slice(0, 2)}h
         </text>
       ))}

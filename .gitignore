@@ -5,3 +5,6 @@ var/
 .DS_Store
 .dev.vars
 *.tsbuildinfo
+
+# non-slop render screenshots
+non-slop-shots/

@@ -76,9 +76,15 @@ const bldQl = `[out:json][timeout:35];
 );
 out body geom;`;
 
+// Load Zhongli District boundary from static file (fetched from Nominatim)
+const zhongliBoundaryData = JSON.parse(await readFile(join(ROOT, 'public/data/zhongli-boundary.json'), 'utf8'));
+const zhongliBoundary = zhongliBoundaryData.features;
+
 console.log('Querying Overpass for wider Zhongli / Freeway 1 roads & waterways...');
 const roadsData = await queryOverpass(roadsQl);
 console.log(`Received ${roadsData.elements.length} road/waterway elements.`);
+
+console.log('Loaded Zhongli District boundary from static file:', zhongliBoundary.length, 'features');
 
 console.log('Querying Overpass for surrounding urban buildings...');
 const bldData = await queryOverpass(bldQl);
@@ -153,11 +159,13 @@ const out = {
     waters: waters.length,
     contextBuildings: ctxBuildings.length,
     campusLabels: campusLabels.length,
+    zhongliBoundary: zhongliBoundary.length,
   },
   roads: { type: 'FeatureCollection', features: roads },
   waters: { type: 'FeatureCollection', features: waters },
   buildings: { type: 'FeatureCollection', features: ctxBuildings },
   labels: { type: 'FeatureCollection', features: campusLabels },
+  zhongli: { type: 'FeatureCollection', features: zhongliBoundary },
 };
 
 await writeFile(join(ROOT, 'public/data/surroundings.json'), JSON.stringify(out));
