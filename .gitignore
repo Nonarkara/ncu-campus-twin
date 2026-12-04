@@ -7,3 +7,6 @@ var/
 *.tsbuildinfo
 test-results/
 playwright-report/
+
+# non-slop render screenshots
+non-slop-shots/
