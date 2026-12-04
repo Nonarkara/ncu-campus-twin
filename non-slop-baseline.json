@@ -4,13 +4,6 @@
   "tool": "non-slop",
   "entries": [
     {
-      "key": "emoji-icons@src/CampusMap.tsx",
-      "rule": "emoji-icons",
-      "file": "src/CampusMap.tsx",
-      "severity": "P1",
-      "scope": "file"
-    },
-    {
       "key": "index-key@src/App.tsx",
       "rule": "index-key",
       "file": "src/App.tsx",
