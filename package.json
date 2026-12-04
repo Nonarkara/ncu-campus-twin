@@ -13,7 +13,9 @@
     "worker:dev": "wrangler dev",
     "deploy": "npm test && npm run build && wrangler deploy",
     "solar-season": "node pipeline/solar-season.mjs"
-  },
+  ,
+  "check:slop": "node .non-slop/bin/non-slop.mjs scan . --baseline non-slop-baseline.json --fail-on=P1",
+  "check": "npm run check:slop"},
   "dependencies": {
     "maplibre-gl": "^6.19.0",
     "react": "^19.3.1",
