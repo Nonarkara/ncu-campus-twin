@@ -212,7 +212,9 @@ export function HeadwayStrip({
       <div className="headway-row">
         <span aria-hidden="true" />
         <div className="headway-axis">
-          {ticks.map((label, index) => <span key={label} style={{ left: `${index * 25}%` }}>{label}h</span>)}
+          <div className="headway-ticks">
+            {ticks.map((label, index) => <span key={label} style={{ left: `${index * 25}%` }}>{label}h</span>)}
+          </div>
         </div>
       </div>
     </div>

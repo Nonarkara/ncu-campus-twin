@@ -258,7 +258,7 @@ test.describe('Traditional Chinese desktop rail', () => {
   });
 });
 
-test('keeps the small-screen Twin date and map instruments readable at enlarged text', async ({ page }) => {
+test('keeps small-screen map instruments and departure labels readable at enlarged text', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.route('**/api/today', route => route.fulfill({ json: bulletin }));
   await page.goto('/');
@@ -297,4 +297,20 @@ test('keeps the small-screen Twin date and map instruments readable at enlarged 
   const box = await attribution.boundingBox();
   expect(box.width).toBeGreaterThanOrEqual(32);
   expect(box.height).toBeGreaterThanOrEqual(32);
+
+  await page.locator('#lens-tab-move').click();
+  const ticks = page.locator('.headway-axis span');
+  await expect(ticks).toHaveText(['06h', '10h', '14h', '18h', '22h']);
+  const collisions = await ticks.evaluateAll(labels => {
+    const glyphs = labels.map(label => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return range.getBoundingClientRect();
+    });
+    return glyphs.flatMap((a, i) => glyphs.slice(i + 1).flatMap((b, j) =>
+      Math.min(a.right, b.right) > Math.max(a.left, b.left) &&
+      Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top)
+        ? [[labels[i].textContent, labels[i + j + 1].textContent]] : []));
+  });
+  expect(collisions).toEqual([]);
 });
