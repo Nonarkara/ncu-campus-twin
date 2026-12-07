@@ -234,10 +234,37 @@ test('keeps publication and collection time distinct in the news list and ticker
   await expect(corpus.getByRole('link', { name: 'Invalid article' })).toHaveCount(0);
 });
 
+test.describe('Traditional Chinese desktop rail', () => {
+  test.use({ viewport: { width: 1024, height: 768 }, locale: 'zh-TW', isMobile: false, hasTouch: false });
+
+  test('fits the header and headline to their control sizes', async ({ page }) => {
+    await page.route('**/api/today', route => route.fulfill({ json: bulletin }));
+    await page.route('**/api/news', route => route.fulfill({ json: {
+      meta: { source: 'Fixture News', tier: 'live', asOf },
+      items: [{
+        id: 'zh-ncu', title: '中央大學校園消息'.repeat(25), url: 'https://www.ncu.edu.tw/',
+        source: '校園公告', publishedAt: asOf, firstSeenAt: asOf, scope: 'ncu', topic: 'campus', lang: 'zh',
+      }],
+    } }));
+    await page.goto('/');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'zh-Hant');
+    const header = await page.locator('.bar').boundingBox();
+    expect(header.height).toBeLessThanOrEqual(56);
+    const link = page.locator('.tk-link');
+    await expect(link).toBeVisible();
+    const headline = await link.evaluate(node => ({ height: node.clientHeight, ellipsis: node.scrollWidth > node.clientWidth && getComputedStyle(node).textOverflow === 'ellipsis' }));
+    expect(headline.height).toBeGreaterThanOrEqual(24);
+    expect(headline.ellipsis).toBe(true);
+  });
+});
+
 test('keeps the small-screen Twin date and map instruments readable at enlarged text', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.route('**/api/today', route => route.fulfill({ json: bulletin }));
   await page.goto('/');
+  const targetWidths = await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.getBoundingClientRect().width));
+  expect(Math.min(...targetWidths)).toBeGreaterThanOrEqual(32);
+  expect((await page.locator('.bar').boundingBox()).height).toBeLessThanOrEqual(56);
   await page.getByRole('button', { name: 'Switch to Traditional Chinese' }).click();
   await page.addStyleTag({ content: ':root { --t-body: 28px; --t-micro: 22px; --t-kpi: 36px; --t-hero: 80px; }' });
   await page.locator('#lens-tab-twin').click();
