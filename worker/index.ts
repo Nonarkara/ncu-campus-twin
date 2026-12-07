@@ -2,13 +2,15 @@
 import pkg from '../package.json';
 import { BUILD_SHA } from '../src/shared/build-info.generated';
 import { buildToday, type Feed, type Forecast, type Air } from '../src/shared/today';
+import { instantMillis } from '../src/shared/instant';
 import { stationFeed } from '../src/shared/station-aqi';
 import { readStationAqi, updateStationAqi } from './station-aqi';
-import { LOCAL_LIVE_MAX_AGE_MS, parseVDLive, VDS, type Live } from '../src/shared/live';
+import { LOCAL_LIVE_MAX_AGE_MS, latestObservation, parseVDLive, readRoadRows, type Live } from '../src/shared/live';
 import {
   NEWS_FEEDS,
   mergeNewsCorpus,
   parseGoogleNewsRss,
+  readNewsItems,
   summarizeNews,
   toCsv,
   toJsonl,
@@ -66,7 +68,7 @@ async function forecast(now: Date): Promise<Feed<Forecast>> {
   } catch { return { data: null, meta: { source, tier: 'unavailable', asOf: null } }; }
 }
 
-/** Open-Meteo CAMS modeled PM2.5 fallback. (Civil IoT sta.colife.org.tw retired 2026-12-01; archive in var/civiliot/. Official MOENV station AQI is served via /api/live.) */
+/** Open-Meteo CAMS modeled PM2.5 fallback. (The Civil IoT integration left the request path on 2026-12-01. Archive in var/civiliot/. Official MOENV station AQI is served via /api/live.) */
 async function air(): Promise<Feed<Air>> {
   const source = 'Open-Meteo CAMS model';
   try {
@@ -144,28 +146,24 @@ function decodeKV(raw: string | null): unknown {
   try { return JSON.parse(raw); } catch { return null; }
 }
 
+function readLiveValue(kv: KVNamespace, key: string, cacheTtl: number) {
+  return kv.get(key, { cacheTtl }).catch(() => null);
+}
+
 function elapsed(at: string | null, now = Date.now()): number {
-  const age = at ? now - Date.parse(at) : NaN;
+  const age = now - instantMillis(at);
   return Number.isFinite(age) && age >= 0 ? age : Infinity;
 }
 
-function roadSnapshot(raw: string | null, now = Date.now()): Live['road']['data'] {
-  const rows = decodeKV(raw);
-  if (!Array.isArray(rows)) return [];
-  return VDS.flatMap(detector => {
-    const valid = rows.filter(row => row?.id === detector.id && typeof row.at === 'string' &&
-      Number.isFinite(elapsed(row.at, now)) && Number.isFinite(row.vph) && row.vph >= 0 &&
-      (row.speed === null || (Number.isFinite(row.speed) && row.speed >= 0)));
-    const latest = valid.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
-    return latest ? [{ ...detector, at: latest.at, speed: latest.speed, vph: latest.vph }] : [];
-  });
-}
+interface NewsStore { updatedAt: string | null; items: NewsItem[]; version?: 2 }
 
-interface NewsStore { updatedAt: string | null; items: NewsItem[] }
-
-function newsSnapshot(raw: string | null): NewsStore | null {
-  const value = decodeKV(raw) as NewsStore | null;
-  return value && Array.isArray(value.items) && (value.updatedAt === null || typeof value.updatedAt === 'string') ? value : null;
+function newsSnapshot(raw: string | null, now = Date.now()): NewsStore | null {
+  const value = decodeKV(raw);
+  if (!value || typeof value !== 'object' || !('items' in value) || !Array.isArray(value.items)) return null;
+  const items = readNewsItems(value.items, now, !('version' in value && value.version === 2));
+  const updatedAt = items.length && 'updatedAt' in value && typeof value.updatedAt === 'string' && Number.isFinite(elapsed(value.updatedAt, now))
+    ? value.updatedAt : null;
+  return { updatedAt, items, version: 2 };
 }
 
 function newsTier(store: NewsStore | null, now = Date.now()) {
@@ -186,15 +184,15 @@ async function pullNews(env: Env): Promise<NewsStore> {
   const incoming = fetched.flatMap(res => (res.status === 'fulfilled' ? res.value : []));
   const previous = newsSnapshot(await env.LIVE.get('news_db'));
   if (!incoming.length) return previous ?? { updatedAt: null, items: [] };
-  const store: NewsStore = { updatedAt: new Date().toISOString(), items: mergeNewsCorpus(previous?.items ?? [], incoming, 300) };
+  const store: NewsStore = { version: 2, updatedAt: new Date().toISOString(), items: mergeNewsCorpus(previous?.items ?? [], incoming, 300) };
   await env.LIVE.put('news_db', JSON.stringify(store));
   return store;
 }
 
 async function news(env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const [raw, attempt] = await Promise.all([
-    env.LIVE.get('news_db', { cacheTtl: 120 }),
-    env.LIVE.get('news_attempt', { cacheTtl: 60 }),
+    readLiveValue(env.LIVE, 'news_db', 120),
+    readLiveValue(env.LIVE, 'news_attempt', 60),
   ]);
   let store = newsSnapshot(raw);
   if (elapsed(attempt ?? store?.updatedAt ?? null) > NEWS_REFRESH_MS) {
@@ -240,24 +238,30 @@ const ROAD_SRC = 'Freeway Bureau VD (MOTC)';
 async function pullRoad(env: Env) {
   const r = await fetch('https://tisvcloud.freeway.gov.tw/history/motc20/VDLive.xml', { signal: AbortSignal.timeout(25000), headers: { 'user-agent': 'ncu-campus-twin/0.3' } });
   if (!r.ok) throw new Error(String(r.status));
-  const data = parseVDLive(await r.text());
-  if (data.length) await env.LIVE.put('road', JSON.stringify(data));
+  const now = Date.now();
+  const incoming = readRoadRows(parseVDLive(await r.text()), now)
+    .filter(row => elapsed(row.at, now) < LOCAL_LIVE_MAX_AGE_MS);
+  if (!incoming.length) throw new Error('No fresh detector readings');
+  const existing = decodeKV(await env.LIVE.get('road'));
+  const data = readRoadRows([...incoming, ...(Array.isArray(existing) ? existing : [])], now);
+  await env.LIVE.put('road', JSON.stringify(data));
 }
 
 /** Operational loop health check: reports live freshness & counts for KV-backed loops without leaking secrets. */
 async function health(env: Env): Promise<Response> {
   const nowMs = Date.now();
   const [roadRaw, roadErr, newsRaw, newsAttempt, aqi] = await Promise.all([
-    env.LIVE.get('road', { cacheTtl: 30 }),
-    env.LIVE.get('road_err', { cacheTtl: 30 }),
-    env.LIVE.get('news_db', { cacheTtl: 30 }),
-    env.LIVE.get('news_attempt', { cacheTtl: 30 }),
+    readLiveValue(env.LIVE, 'road', 30),
+    readLiveValue(env.LIVE, 'road_err', 30),
+    readLiveValue(env.LIVE, 'news_db', 30),
+    readLiveValue(env.LIVE, 'news_attempt', 30),
     readStationAqi(env.LIVE),
   ]);
-  const roadAll = roadSnapshot(roadRaw, nowMs);
-  const roadAsOf = roadAll.map(f => f.at).sort().at(-1) ?? null;
+  const roadAll = readRoadRows(decodeKV(roadRaw), nowMs);
+  const roadAsOf = latestObservation(roadAll);
   const roadAgeMin = roadAsOf ? Math.round((nowMs - Date.parse(roadAsOf)) / 60000) : null;
-  const roadFresh = elapsed(roadAsOf, nowMs) < LOCAL_LIVE_MAX_AGE_MS;
+  const freshDetectors = roadAll.filter(row => elapsed(row.at, nowMs) < LOCAL_LIVE_MAX_AGE_MS).length;
+  const roadFresh = freshDetectors > 0;
 
   const newsStore = newsSnapshot(newsRaw);
   const newsAsOf = newsStore?.updatedAt ?? null;
@@ -274,13 +278,14 @@ async function health(env: Env): Promise<Response> {
       status,
       version: pkg.version,
       checkedAt: new Date(nowMs).toISOString(),
-      build: env.BUILD ?? BUILD_SHA,
+      build: String(BUILD_SHA) === 'unknown' ? env.BUILD ?? BUILD_SHA : BUILD_SHA,
       loops: {
         aqi: { tier: aqiMeta.tier, asOf: aqiMeta.asOf, lastAttemptAt: aqi?.lastAttemptAt ?? null,
           lastSuccessAt: aqi?.lastSuccessAt ?? null, outcome: aqi?.outcome ?? null, httpStatus: aqi?.httpStatus ?? null },
         road: {
           tier: roadFresh ? 'live' : roadAll.length ? 'stale' : 'unavailable',
           asOf: roadAsOf, ageMin: roadAgeMin, detectors: roadAll.length,
+          knownDetectors: roadAll.length, freshDetectors,
           lastEdgeFailureAt: Number.isFinite(elapsed(edgeFailureAt, nowMs)) ? edgeFailureAt : null,
         },
         news: { tier: newsState, asOf: newsAsOf, lastAttemptAt: Number.isFinite(elapsed(newsAttempt, nowMs)) ? newsAttempt : null, ageMin: newsAgeMin, articles: newsStore?.items?.length ?? 0 },
@@ -294,13 +299,13 @@ async function health(env: Env): Promise<Response> {
 /** Last good detector reading. Its own collection time travels with it, so the page shows its real age. */
 async function live(env: Env): Promise<Response> {
   const now = Date.now();
-  const [road, aqi] = await Promise.all([env.LIVE.get('road', { cacheTtl: 60 }), readStationAqi(env.LIVE)]);
-  const all = roadSnapshot(road, now);
+  const [road, aqi] = await Promise.all([readLiveValue(env.LIVE, 'road', 60), readStationAqi(env.LIVE)]);
+  const all = readRoadRows(decodeKV(road), now);
   // After expiry, suppress stale speeds and retain the time of the last observation.
   const data = all.filter(f => elapsed(f.at, now) < LOCAL_LIVE_MAX_AGE_MS);
   const body: Pick<Live, 'road' | 'stationAqi'> = {
     stationAqi: stationFeed(aqi?.observation ?? null, now),
-    road: { data, meta: { source: ROAD_SRC, tier: data.length ? 'live' : all.length ? 'stale' : 'unavailable', asOf: (data.length ? data : all).map(f => f.at).sort().at(-1) ?? null } },
+    road: { data, meta: { source: ROAD_SRC, tier: data.length ? 'live' : all.length ? 'stale' : 'unavailable', asOf: latestObservation(data.length ? data : all) } },
   };
   return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' } });
 }

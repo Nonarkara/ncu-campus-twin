@@ -50,3 +50,14 @@ export function isDirectory(value: unknown): value is Directory {
   return value.categories.every(category => object(category) && text(category.key) &&
     Array.isArray(category.entries) && category.entries.every(validEntry));
 }
+
+/** Assign keys from record identity before filtering, including repeated source URLs. */
+export function directoryEntries(category: Directory['categories'][number]) {
+  const occurrences = new Map<string, number>();
+  return category.entries.map(entry => {
+    const identity = JSON.stringify([category.key, entry.url, entry.zh ?? '', entry.en ?? '', entry.building ?? '', entry.osm ?? '', entry.phone ?? '']);
+    const occurrence = occurrences.get(identity) ?? 0;
+    occurrences.set(identity, occurrence + 1);
+    return { key: `${identity}:${occurrence}`, entry };
+  });
+}

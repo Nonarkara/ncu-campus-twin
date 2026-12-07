@@ -186,7 +186,7 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, v
 
       {(main.length > 0 || exits.length > 0 || (live && live.docks.data.length > 0)) && live && (
         <>
-          <h2 className="h">{l === 'en' ? 'Live sensors (click to focus)' : '即時感測（點選定位）'}</h2>
+          <h2 className="h">{l === 'en' ? 'Live sensors' : '即時感測'}</h2>
           <div className="kpi-grid">
             {main.length > 0 && (
               <div className="kpi">
@@ -228,9 +228,11 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, v
                   {live.docks.data.map((d, i) => (
                     <Fragment key={d.id}>
                       {i > 0 && ' · '}
-                      <button className={`inline-jump ${d.bikes <= 2 ? 'act' : ''}`} onClick={e => onFocusCoord?.([d.lon, d.lat], e.currentTarget)}>
-                        {l === 'en' ? DOCK_EN[d.id] ?? d.en : d.zh.replace('中央大學', '')} {d.bikes}/{d.capacity}
-                      </button>
+                      {d.coord ? (
+                        <button className={`inline-jump ${d.bikes <= 2 ? 'act' : ''}`} onClick={e => { if (d.coord) onFocusCoord?.(d.coord, e.currentTarget); }}>
+                          {l === 'en' ? DOCK_EN[d.id] ?? d.en : d.zh.replace('中央大學', '')} {d.bikes}/{d.capacity}
+                        </button>
+                      ) : <span>{l === 'en' ? DOCK_EN[d.id] ?? d.en : d.zh.replace('中央大學', '')} {d.bikes}/{d.capacity}</span>}
                     </Fragment>
                   ))}
                 </div>

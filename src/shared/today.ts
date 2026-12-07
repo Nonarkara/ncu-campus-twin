@@ -1,5 +1,6 @@
 // The Today engine: turns cooked feeds into a short list of decisions.
 // Pure function, no I/O — the worker fetches, this decides. Every threshold is named with its source.
+import { instantMillis } from './instant';
 import timetable from '../../data/timetable.json';
 import { CHECK_OPERATOR, routes, serviceDay, taipei, upcoming } from './transit';
 
@@ -25,6 +26,49 @@ export interface Item {
 export interface Steady { id: string; label: [string, string]; value: [string, string]; meta: Meta }
 export interface Today { now: string; items: Item[]; steady: Steady[]; slots: Slot[]; hourly: HourlyPoint[]; forecastMeta: Meta }
 export interface Slot { id: string; label: [string, string]; owner: string; needs: string }
+
+export function isMeta(value: unknown): value is Meta {
+  if (!value || typeof value !== 'object') return false;
+  const { source, tier, asOf } = value as Partial<Meta>;
+  return typeof source === 'string' && source.trim().length > 0 &&
+    typeof tier === 'string' && ['live', 'forecast', 'modeled', 'schedule', 'stale', 'unavailable'].includes(tier) &&
+    (asOf === null || typeof asOf === 'string');
+}
+
+const pair = (value: unknown): value is [string, string] =>
+  Array.isArray(value) && value.length === 2 && value.every(text => typeof text === 'string');
+
+function validRows<T extends { id: string }>(rows: unknown[], check: (row: Partial<T>) => boolean): T[] {
+  const seen = new Set<string>();
+  return rows.filter((row): row is T => {
+    if (!row || typeof row !== 'object') return false;
+    const record = row as Partial<T>;
+    if (typeof record.id !== 'string' || !record.id || seen.has(record.id) || !check(record)) return false;
+    seen.add(record.id);
+    return true;
+  });
+}
+
+export function readTodayBulletin(value: unknown, now: number): Today | null {
+  if (!value || typeof value !== 'object') return null;
+  const { now: at, items, steady, slots, hourly: inputHours, forecastMeta: inputMeta } = value as Partial<Today>;
+  if (typeof at !== 'string' || !(instantMillis(at) <= now) || !Array.isArray(items) || !Array.isArray(steady)) return null;
+  const hourly = hasHourlyPoints(inputHours) ? inputHours : [];
+  const forecastMeta = isMeta(inputMeta) && hourly.length ? inputMeta :
+    { source: isMeta(inputMeta) ? inputMeta.source : 'Open-Meteo', tier: 'unavailable' as const, asOf: null };
+  return {
+    now: at,
+    hourly,
+    forecastMeta,
+    items: validRows<Item>(items, row => pair(row.title) && pair(row.detail) &&
+      typeof row.owner === 'string' && typeof row.rule === 'string' && (row.level === 'act' || row.level === 'watch') &&
+      (row.by === null || typeof row.by === 'string') && isMeta(row.meta) &&
+      (row.validUntil === undefined || (typeof row.validUntil === 'string' && Number.isFinite(Date.parse(row.validUntil))))),
+    steady: validRows<Steady>(steady, row => pair(row.label) && pair(row.value) && isMeta(row.meta)),
+    slots: validRows<Slot>(Array.isArray(slots) ? slots : [], row => pair(row.label) &&
+      typeof row.owner === 'string' && typeof row.needs === 'string'),
+  };
+}
 
 export const RULES = {
   heavyRainHour: { mm: 40, src: 'CWA 大雨: ≥40 mm in 1 h' },

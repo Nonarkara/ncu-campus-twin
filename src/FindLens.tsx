@@ -1,6 +1,6 @@
 // Find lens: the official NCU directory, by category, every entry linked to the page it came from.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Directory } from './shared/directory';
+import { directoryEntries, type Directory } from './shared/directory';
 
 type L = 'en' | 'zh';
 const CAT: Record<string, [string, string]> = {
@@ -35,7 +35,7 @@ export function FindLens({ dir, status, onRetry, onFocusBuilding, hasFootprint, 
   const cats = useMemo(() => (dir ? ORDER.map(k => dir.categories.find(c => c.key === k)).filter(Boolean) as Directory['categories'] : []), [dir]);
   const hits = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return cats.filter(c => !cat || c.key === cat).map(c => ({ ...c, entries: c.entries.filter(e =>
+    return cats.filter(c => !cat || c.key === cat).map(c => ({ ...c, entries: directoryEntries(c).filter(({ entry: e }) =>
       !s || `${e.zh ?? ''} ${e.en ?? ''} ${e.building ?? ''}`.toLowerCase().includes(s)
       || (WORDS[c.key] ?? '').split(' ').some(w => w === s || (s.length >= 3 && w.startsWith(s)))) })).filter(c => c.entries.length);
   }, [cats, q, cat]);
@@ -68,15 +68,15 @@ export function FindLens({ dir, status, onRetry, onFocusBuilding, hasFootprint, 
         ))}
       </div>
       {hits.map(c => (
-        <details key={c.key + String(open)} className="cat" open={open || c.key === 'safety'}>
+        <details key={c.key} className="cat" open={open || c.key === 'safety'}>
           <summary className="h">{CAT[c.key]?.[l === 'en' ? 0 : 1] ?? c.key} <small>{c.entries.length}</small></summary>
           <ul className="dir">
-            {c.entries.map(e => {
+            {c.entries.map(({ key, entry: e }) => {
               const tels = e.tels ?? [];
               const name = l === 'en' ? e.en ?? e.zh : e.zh ?? e.en;
               const alt = l === 'en' ? (e.en ? e.zh : null) : e.en;
               return (
-                <li key={e.url || `${e.zh ?? ''}-${e.en ?? ''}`}>
+                <li key={key}>
                   <a href={e.url} target="_blank" rel="noopener noreferrer">{name}</a>
                   {alt && <span className="alt" lang={l === 'en' ? 'zh-Hant' : 'en'}>{alt}</span>}
                   <span className="meta">

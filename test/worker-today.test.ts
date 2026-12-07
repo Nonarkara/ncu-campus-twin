@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import pkg from '../package.json';
 import worker from '../worker/index';
+import { BUILD_SHA } from '../src/shared/build-info.generated';
 import { VDS } from '../src/shared/live';
 import type { Today } from '../src/shared/today';
 
@@ -31,11 +32,12 @@ it('serves schedules when upstream weather and air responses are malformed', asy
 
 it('reports live vs degraded operational loops on /api/health', async () => {
   const freshIso = new Date().toISOString();
+  const article = { id: 'a', title: 'NCU news', url: 'https://ncu.edu.tw/', source: 'NCU', publishedAt: freshIso, firstSeenAt: freshIso, scope: 'ncu', topic: 'campus', lang: 'en' };
   const kvStore: Record<string, unknown> = {
     road: JSON.stringify([{ id: VDS[0].id, at: freshIso, speed: 92, vph: 2000 }]),
     zhongli_aqi_v1: { observation: { aqi: 45, publishedAt: freshIso }, lastAttemptAt: freshIso, lastSuccessAt: freshIso, outcome: 'ok' },
     road_err: '2026-11-23T00:00:00.000Z 522',
-    news_db: JSON.stringify({ updatedAt: freshIso, items: [{ id: 'a' }, { id: 'b' }] }),
+    news_db: JSON.stringify({ updatedAt: freshIso, version: 2, items: [article, { ...article, id: 'b' }, { id: 'broken' }] }),
   };
   const env = {
     LIVE: { get: vi.fn(async (k: string) => kvStore[k] ?? null) },
@@ -63,7 +65,7 @@ it('keeps the last successful news snapshot through an upstream outage', async (
   const success = new Date(Date.now() - 120 * 60e3).toISOString();
   const article = {
     id: 'ncu-library', title: 'Library hours', url: 'https://www.ncu.edu.tw/',
-    source: 'NCU', publishedAt: success, firstSeenAt: success,
+    source: 'NCU', publishedAt: new Date(Date.parse(success) - 60e3).toISOString(), firstSeenAt: success,
     scope: 'ncu', topic: 'campus', lang: 'en',
   };
   const values: Record<string, string> = {
@@ -88,7 +90,7 @@ it('keeps the last successful news snapshot through an upstream outage', async (
   await expect(news.json()).resolves.toMatchObject({ meta: { tier: 'stale', asOf: success }, items: [article] });
   const health = await worker.fetch(new Request('https://ncu.example/api/health'), env, ctx);
   await expect(health.json()).resolves.toMatchObject({
-    status: 'degraded', build: 'fixture-build', loops: { news: { tier: 'stale', asOf: success } },
+    status: 'degraded', build: BUILD_SHA === 'unknown' ? 'fixture-build' : BUILD_SHA, loops: { news: { tier: 'stale', asOf: success } },
   });
 });
 
@@ -190,4 +192,58 @@ it('returns explicit 404 for unknown API and non-asset paths while serving /', a
   expect(apiNopeRes.status).toBe(404);
   expect(await apiNopeRes.json()).toEqual({ error: 'Not found' });
   expect(apiNopeRes.headers.get('cache-control')).toBe('no-store');
+});
+
+it('reports fresh and known detector counts separately and uses instant ordering in health and live responses', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T05:00:00Z'));
+  const recentUtc = '2026-12-01T04:55:00Z';
+  const olderTaipei = '2026-12-01T12:20:00+08:00';
+  const rows = [
+    { id: VDS[0].id, at: recentUtc, speed: 88, vph: 450 },
+    { id: VDS[1].id, at: olderTaipei, speed: 99, vph: 360 },
+    { id: VDS[2].id, at: '2026-12-01T05:01:00Z', speed: 88, vph: 450 },
+  ];
+  const env = { LIVE: { get: vi.fn(async (key: string) => key === 'road' ? JSON.stringify(rows) : null) } } as unknown as Parameters<typeof worker.fetch>[1];
+  const ctx = { waitUntil: vi.fn() } as unknown as ExecutionContext;
+  const health = await worker.fetch(new Request('https://ncu.example/api/health'), env, ctx);
+  await expect(health.json()).resolves.toMatchObject({
+    status: 'degraded', loops: { road: { tier: 'live', asOf: recentUtc, knownDetectors: 2, freshDetectors: 1 } },
+  });
+  const response = await worker.fetch(new Request('https://ncu.example/api/live'), env, ctx);
+  await expect(response.json()).resolves.toMatchObject({ road: { data: [rows[0]], meta: { tier: 'live', asOf: recentUtc } } });
+});
+
+it('exports valid old news rows through JSON, JSONL and CSV with unknown publication left empty', async () => {
+  const now = new Date();
+  const seen = now.toISOString();
+  const article = {
+    id: 'archive', title: 'NCU archive', url: 'https://ncu.edu.tw/', source: 'NCU',
+    publishedAt: seen, firstSeenAt: seen, scope: 'ncu', topic: 'campus', lang: 'en',
+  };
+  const env = { LIVE: { get: vi.fn(async (key: string) => key === 'news_db'
+    ? JSON.stringify({ updatedAt: seen, items: [{ ...article, id: 'broken', url: 'invalid' }, article] }) : seen) } } as unknown as Parameters<typeof worker.fetch>[1];
+  const ctx = { waitUntil: vi.fn() } as unknown as ExecutionContext;
+  const request = (format: string) => worker.fetch(new Request(`https://ncu.example/api/news${format}`), env, ctx);
+  const result = await request('');
+  await expect(result.json()).resolves.toMatchObject({ items: [{ ...article, publishedAt: null }], stats: { total: 1, last24h: 0 } });
+  const jsonl = await request('?format=jsonl');
+  expect(jsonl.headers.get('content-disposition')).toContain('ncu-taoyuan-news.jsonl');
+  expect(JSON.parse(await jsonl.text())).toMatchObject({ ...article, publishedAt: null });
+  const csv = await request('?format=csv');
+  expect(csv.headers.get('content-disposition')).toContain('ncu-taoyuan-news.csv');
+  expect((await csv.text()).split('\n')[1]).toMatch(/^"archive","","\d{4}-/);
+});
+
+it('keeps other loop evidence available when a single KV read rejects', async () => {
+  const at = new Date().toISOString();
+  const env = { LIVE: { get: vi.fn(async (key: string) => {
+    if (key === 'news_db') throw new Error('KV unavailable');
+    return key === 'road' ? JSON.stringify([{ id: VDS[0].id, at, speed: 80, vph: 300 }]) : null;
+  }) } } as unknown as Parameters<typeof worker.fetch>[1];
+  const ctx = { waitUntil: vi.fn() } as unknown as ExecutionContext;
+  const health = await worker.fetch(new Request('https://ncu.example/api/health'), env, ctx);
+  await expect(health.json()).resolves.toMatchObject({
+    status: 'degraded', loops: { road: { tier: 'live', freshDetectors: 1 }, news: { tier: 'unavailable', asOf: null } },
+  });
 });

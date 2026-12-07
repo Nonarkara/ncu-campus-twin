@@ -1,7 +1,7 @@
-import { AQI_MONITOR, stationFeed, ZHONGLI_STATION } from './shared/station-aqi';
+import { AQI_MONITOR, readStationObservation, stationFeed, ZHONGLI_STATION } from './shared/station-aqi';
 import { initialAppearance, saveAppearance } from './shared/appearance';
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { currentBulletinItems, forecastExpiry, hasCurrentForecast, hasHourlyPoints, isRecent, PM25_MAX_AGE_MS, TODAY_MAX_AGE_MS, type Today, type Meta } from './shared/today';
+import { currentBulletinItems, forecastExpiry, hasCurrentForecast, isMeta, isRecent, readTodayBulletin, PM25_MAX_AGE_MS, TODAY_MAX_AGE_MS, type Today, type Meta } from './shared/today';
 import { CHECK_OPERATOR, SERVICE_LABELS, routes, scheduledRows, serviceDay, taipei, upcoming } from './shared/transit';
 import {
   MICROGRID_LOI,
@@ -28,11 +28,12 @@ import timetable from '../data/timetable.json';
 import serviceCalendar from '../data/service-calendar.json';
 import { LAYERS, TwinLens, type Layer, type VegetationView } from './TwinLens';
 import { FindLens } from './FindLens';
-import { isDirectory, type Directory } from './shared/directory';
+import { directoryEntries, isDirectory, type Directory } from './shared/directory';
 import type { Lens } from './CampusMap';
 import { MapBoundary } from './MapBoundary';
-import { DOCK_EN, currentLocalReadings, LOCAL_LIVE_MAX_AGE_MS, SLOW_KMH, parseYouBike, type Live } from './shared/live';
-import type { NewsPayload } from './shared/news';
+import { DOCK_EN, currentLocalReadings, latestObservation, SLOW_KMH, parseYouBike, readRoadRows, type Live } from './shared/live';
+import { readNewsItems, summarizeNews, type NewsPayload } from './shared/news';
+import { instantMillis } from './shared/instant';
 import { HeadwayStrip, HourlyStrip, IslandChart, SolarSeasons, type MetricKey } from './Charts';
 import { NewsCorpusPanel, NewsTicker } from './NewsWire';
 import { NbsInspector } from './NbsInspector';
@@ -156,7 +157,7 @@ function BuildingInspector({
   const UNIT_ZH: Record<string, string> = { seats: '席', beds: '床', spaces: '格' };
   const fmtUnit = (u: string) => (l === 'en' ? u : UNIT_ZH[u] ?? u);
   const units = useMemo(
-    () => (dir ? dir.categories.flatMap(c => c.entries).filter(e => e.osm === p.id && e.url !== CAMPUS_MAP_SOURCE.sourceUrl) : []),
+    () => (dir ? dir.categories.flatMap(directoryEntries).filter(({ entry }) => entry.osm === p.id && entry.url !== CAMPUS_MAP_SOURCE.sourceUrl) : []),
     [dir, p.id],
   );
 
@@ -230,8 +231,8 @@ function BuildingInspector({
           <div>
             <dt>{l === 'en' ? `Official units (${units.length})` : `校內單位（${units.length}）`}</dt>
             <dd className="insp-units">
-              {units.slice(0, 4).map(u => (
-                <div key={u.url || `${u.zh ?? ''}-${u.en ?? ''}`}>
+              {units.slice(0, 4).map(({ key, entry: u }) => (
+                <div key={key}>
                   <a href={u.url} target="_blank" rel="noopener noreferrer">{l === 'en' ? (u.en ?? u.zh) : (u.zh ?? u.en)}</a>
                   {u.capacity && !u.capacity.stale && <> · {u.capacity.value.toLocaleString('en-US')} {fmtUnit(u.capacity.unit)}</>}
                   {u.tels?.[0] && <> · <a href={u.tels[0].href}>{u.tels[0].label}</a></>}
@@ -288,8 +289,8 @@ function TodayLens({
   const aqiKm = (haversineMeters([121.1916, 24.9684], ZHONGLI_STATION) / 1000).toFixed(1);
   const currentRoad = live?.road.data.filter(f => f.kind === 'main') ?? [];
   const currentDocks = live?.docks.data ?? [];
-  const roadAsOf = currentRoad.map(f => f.at).sort().at(-1) ?? null;
-  const docksAsOf = currentDocks.map(d => d.at).sort().at(-1) ?? null;
+  const roadAsOf = latestObservation(currentRoad);
+  const docksAsOf = latestObservation(currentDocks);
   const slowRoad = currentRoad.filter(f => f.speed !== null && f.speed < SLOW_KMH);
   if (slowRoad.length > 0 && live) {
     liveItems.push({
@@ -298,7 +299,7 @@ function TodayLens({
       owner: '總務處 General Affairs',
       by: null,
       rule: `House rule: N1 Zhongli IC < ${SLOW_KMH} km/h`,
-      meta: { ...live.road.meta, asOf: slowRoad.map(f => f.at).sort().at(-1) ?? null },
+      meta: { ...live.road.meta, asOf: latestObservation(slowRoad) },
       title: ['Freeway 1 slow at Zhongli exit', '國道 1 號中壢交流道壅塞'],
       detail: [
         slowRoad.map(f => `${f.dir === 'S' ? 'S' : 'N'} ${f.speed} km/h`).join(' · ') + ' — expect 9025A delays',
@@ -314,7 +315,7 @@ function TodayLens({
       owner: 'YouBike / 總務處',
       by: null,
       rule: 'House rule: 0 bikes or 0 empty docks on campus',
-      meta: { ...live.docks.meta, asOf: emptyDocks.map(d => d.at).sort().at(-1) ?? null },
+      meta: { ...live.docks.meta, asOf: latestObservation(emptyDocks) },
       title: ['YouBike dock needs rebalancing', '校內 YouBike 場站需調度'],
       detail: [
         emptyDocks.map(d => `${DOCK_EN[d.id] ?? d.en} ${d.bikes}/${d.capacity}`).join(' · '),
@@ -729,7 +730,7 @@ function MoveLens({
   selectedStopName: string | null;
   onSelectStop: (name: string, trigger: HTMLButtonElement) => void;
   live: Live | null;
-  onFocusCoord: (coord: [number, number]) => void;
+  onFocusCoord: (coord: [number, number], trigger?: HTMLButtonElement) => void;
   l: L;
 }) {
   const { hm } = clock;
@@ -841,7 +842,7 @@ function MoveLens({
                 <Fragment key={f.id}>
                   {i > 0 && ' · '}
                   <button className={`inline-jump ${f.speed !== null && f.speed < SLOW_KMH ? 'act' : ''}`}
-                    onClick={() => onFocusCoord([f.lon, f.lat])}>
+                    onClick={e => onFocusCoord([f.lon, f.lat], e.currentTarget)}>
                     {f.dir === 'S' ? (l === 'en' ? 'S ' : '南 ') : (l === 'en' ? 'N ' : '北 ')}{f.speed ?? '—'}
                   </button>
                 </Fragment>
@@ -857,9 +858,11 @@ function MoveLens({
               {live.docks.data.map((d, i) => (
                 <Fragment key={d.id}>
                   {i > 0 && ' · '}
-                  <button className={`inline-jump ${d.bikes <= 2 ? 'act' : ''}`} onClick={() => onFocusCoord([d.lon, d.lat])}>
-                    {l === 'en' ? DOCK_EN[d.id] ?? d.en : d.zh.replace('中央大學', '')} {d.bikes}/{d.capacity}
-                  </button>
+                  {d.coord ? (
+                    <button className={`inline-jump ${d.bikes <= 2 ? 'act' : ''}`} onClick={e => { if (d.coord) onFocusCoord?.(d.coord, e.currentTarget); }}>
+                      {l === 'en' ? DOCK_EN[d.id] ?? d.en : d.zh.replace('中央大學', '')} {d.bikes}/{d.capacity}
+                    </button>
+                  ) : <span>{l === 'en' ? DOCK_EN[d.id] ?? d.en : d.zh.replace('中央大學', '')} {d.bikes}/{d.capacity}</span>}
                 </Fragment>
               ))}
             </b>
@@ -929,7 +932,16 @@ export function App() {
     const applyDocks = (docks: Live['docks']) => setLive(prev => ({ ...prev, road: prev?.road ?? emptyRoad, docks }));
     const stopRoad = pollFeed(async signal => {
       const data = await fetchFeed<Pick<Live, 'road' | 'stationAqi'>>('/api/live', signal);
-      return { road: Array.isArray(data.road?.data) && data.road.meta ? data.road : emptyRoad, stationAqi: data.stationAqi };
+      if (!data || typeof data !== 'object') throw new Error('Invalid live feed');
+      const now = Date.now();
+      const road = isMeta(data.road?.meta) ? {
+        data: readRoadRows(data.road.data, now),
+        meta: {
+          ...data.road.meta,
+          asOf: instantMillis(data.road.meta.asOf) <= now ? data.road.meta.asOf : null,
+        },
+      } : emptyRoad;
+      return { road, stationAqi: stationFeed(readStationObservation(data.stationAqi?.data), now) };
     }, data => setLive(prev => ({ docks: prev?.docks ?? emptyDocks, ...data })),
     () => setLive(prev => ({ docks: prev?.docks ?? emptyDocks, road: emptyRoad,
       stationAqi: prev?.stationAqi && { data: null, meta: { ...prev.stationAqi.meta, tier: 'unavailable' } },
@@ -937,19 +949,21 @@ export function App() {
     const stopDocks = pollFeed(async signal => {
       const rows = await fetchFeed<unknown[]>('https://apis.youbike.com.tw/json/station-yb2.json', signal);
       if (!Array.isArray(rows)) throw new Error('Invalid YouBike feed');
-      const now = Date.now();
-      const data = parseYouBike(rows).filter(d => {
-        const elapsed = now - Date.parse(d.at);
-        return elapsed >= 0 && elapsed < LOCAL_LIVE_MAX_AGE_MS;
-      });
+      const data = parseYouBike(rows);
       return data.length
-        ? { data, meta: { ...emptyDocks.meta, tier: 'live' as const, asOf: data.map(d => d.at).sort().at(-1) ?? null } }
+        ? { data, meta: { ...emptyDocks.meta, tier: 'live' as const, asOf: latestObservation(data) } }
         : emptyDocks;
     }, applyDocks, () => applyDocks(emptyDocks));
     const stopNews = pollFeed(async signal => {
       const result = await fetchFeed<NewsPayload>('/api/news', signal);
-      if (!Array.isArray(result?.items) || !result.meta || !result.stats) throw new Error('Invalid news feed');
-      return result;
+      if (!Array.isArray(result?.items) || !isMeta(result.meta) ||
+          !['live', 'stale', 'unavailable'].includes(result.meta.tier)) throw new Error('Invalid news feed');
+      const now = Date.now();
+      const items = readNewsItems(result.items, now);
+      if (result.items.length && !items.length) throw new Error('Invalid news items');
+      const tier = !items.length ? 'unavailable' : result.meta.tier === 'live' &&
+        isRecent(result.meta.asOf, now, 60 * 60e3) ? 'live' : 'stale';
+      return { items, meta: { ...result.meta, tier }, stats: summarizeNews(items, now) } satisfies NewsPayload;
     }, setNews, () => setNews(prev => prev && { ...prev, meta: { ...prev.meta, tier: 'stale' } }));
     return () => { stopRoad(); stopDocks(); stopNews(); };
   }, []);
@@ -1016,12 +1030,10 @@ export function App() {
 
   useEffect(() => {
     const stopToday = pollFeed(async signal => {
-      const j = await fetchFeed<Today>('/api/today', signal, 'no-cache');
-      if (typeof j?.now !== 'string' || !Number.isFinite(Date.parse(j.now)) ||
-        !j.forecastMeta || !Array.isArray(j.items) || !Array.isArray(j.steady)) throw new Error('Invalid Today bulletin');
-      const hourly = hasHourlyPoints(j.hourly) ? j.hourly : [];
-      const forecastMeta = hourly.length ? j.forecastMeta : { ...j.forecastMeta, tier: 'unavailable' as const };
-      return { ...j, forecastMeta, hourly, slots: Array.isArray(j.slots) ? j.slots : [] };
+      const payload = await fetchFeed<unknown>('/api/today', signal, 'no-cache');
+      const bulletin = readTodayBulletin(payload, Date.now());
+      if (!bulletin) throw new Error('Invalid Today bulletin');
+      return bulletin;
     }, j => { setToday(j); setTodayErr(false); }, () => setTodayErr(true));
     return stopToday;
   }, []);
@@ -1342,7 +1354,7 @@ export function App() {
               if (selectedStopName !== name) showMap(trigger);
             }}
             live={live}
-            onFocusCoord={coord => { setFocusCoord(prev => ({ coord, seq: (prev?.seq ?? 0) + 1 })); showMap(); }}
+            onFocusCoord={(coord, trigger) => { setFocusCoord(prev => ({ coord, seq: (prev?.seq ?? 0) + 1 })); showMap(trigger); }}
             l={l}
           />
         )}

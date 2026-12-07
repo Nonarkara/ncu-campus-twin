@@ -1,7 +1,7 @@
 // Live running news wire + analyzable NCU / Taoyuan news corpus UI.
 // Motion law: user-controllable (pause/prev/next), pauses on hover/focus/hidden page, honors prefers-reduced-motion.
 import { useEffect, useMemo, useState } from 'react';
-import type { NewsPayload, NewsScope, NewsTopic } from './shared/news';
+import { isRecentlyPublished, type NewsPayload, type NewsScope, type NewsTopic } from './shared/news';
 
 type L = 'en' | 'zh';
 
@@ -14,7 +14,9 @@ const TOPIC_LABEL: Record<NewsTopic, [string, string]> = {
   civic: ['Local', '地方'],
 };
 
-function relAge(iso: string, l: L) {
+function relAge(iso: string | null, l: L) {
+  if (!iso) return l === 'en' ? 'Publication date unknown' : '發布日期不明';
+  if (Date.parse(iso) > Date.now()) return iso.slice(0, 10);
   const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
   if (Number.isNaN(m)) return iso.slice(0, 10);
   if (m < 1) return l === 'en' ? 'now' : '剛剛';
@@ -28,7 +30,7 @@ const ARCHIVE_MS = 30 * 86400e3;
 
 export function NewsTicker({ news, l }: { news: NewsPayload | null; l: L }) {
   // The fixed wire is NCU-only: city politics and crime from the Taoyuan feed stay in the corpus panel, not on the console.
-  const items = useMemo(() => (news?.items ?? []).filter(it => it.scope === 'ncu' && Date.now() - Date.parse(it.publishedAt) < ARCHIVE_MS).slice(0, 20), [news]);
+  const items = useMemo(() => (news?.items ?? []).filter(it => it.scope === 'ncu' && isRecentlyPublished(it, Date.now(), ARCHIVE_MS)).slice(0, 20), [news]);
   const [idx, setIdx] = useState(0);
   const [paused, setPaused] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
@@ -132,7 +134,7 @@ export function NewsCorpusPanel({ news, l }: { news: NewsPayload | null; l: L })
           <li key={it.id}>
             <a href={it.url} target="_blank" rel="noopener noreferrer">{it.title}</a>
             <small>
-              {Date.now() - Date.parse(it.publishedAt) >= ARCHIVE_MS && <><span className="arch">{l === 'en' ? 'archive' : '舊聞'}</span>{' · '}</>}
+              {it.publishedAt && Date.now() - Date.parse(it.publishedAt) >= ARCHIVE_MS && <><span className="arch">{l === 'en' ? 'archive' : '舊聞'}</span>{' · '}</>}
               <span className={it.scope === 'ncu' ? 'ink' : ''}>{it.scope === 'ncu' ? 'NCU' : (l === 'en' ? 'Taoyuan' : '桃園')}</span>
               {' · '}{TOPIC_LABEL[it.topic][l === 'en' ? 0 : 1]}
               {' · '}{it.source}

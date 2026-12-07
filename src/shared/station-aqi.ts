@@ -1,4 +1,5 @@
 import type { Feed } from './today';
+import { instantMillis } from './instant';
 
 export const AQI_SOURCE = 'MOENV';
 export const AQI_MONITOR = 'https://airtw.moenv.gov.tw/ENG/default.aspx';
@@ -25,6 +26,14 @@ export function parseZhongli(payload: unknown, reportHour: number): StationAqi |
   const aqi = Number(text);
   if (!/^\d{1,3}$/.test(text) || aqi > 500) return null;
   return { aqi, publishedAt: new Date(reported).toISOString() };
+}
+
+export function readStationObservation(value: unknown): StationAqi | null {
+  if (!value || typeof value !== 'object') return null;
+  const { aqi, publishedAt } = value as Partial<StationAqi>;
+  if (typeof publishedAt !== 'string' || !Number.isFinite(instantMillis(publishedAt)) ||
+      (aqi !== null && (typeof aqi !== 'number' || !Number.isInteger(aqi) || aqi < 0 || aqi > 500))) return null;
+  return { aqi, publishedAt };
 }
 
 export function stationFeed(observation: StationAqi | null, now: number): Feed<StationAqi> {
