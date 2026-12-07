@@ -230,8 +230,8 @@ function BuildingInspector({
           <div>
             <dt>{l === 'en' ? `Official units (${units.length})` : `校內單位（${units.length}）`}</dt>
             <dd className="insp-units">
-              {units.slice(0, 4).map((u, i) => (
-                <div key={i}>
+              {units.slice(0, 4).map(u => (
+                <div key={u.url || `${u.zh ?? ''}-${u.en ?? ''}`}>
                   <a href={u.url} target="_blank" rel="noopener noreferrer">{l === 'en' ? (u.en ?? u.zh) : (u.zh ?? u.en)}</a>
                   {u.capacity && !u.capacity.stale && <> · {u.capacity.value.toLocaleString('en-US')} {fmtUnit(u.capacity.unit)}</>}
                   {u.tels?.[0] && <> · <a href={u.tels[0].href}>{u.tels[0].label}</a></>}
@@ -753,7 +753,7 @@ function MoveLens({
         </span>
         <b className="times">
           {rows.length
-            ? rows.map((r, i) => <span key={i} className="t">{r[col]}{multi && <sub>{r[0]}</sub>}</span>)
+            ? rows.map(r => <span key={`${r[0]}-${r[col]}`} className="t">{r[col]}{multi && <sub>{r[0]}</sub>}</span>)
             : (verified ? (l === 'en' ? 'none left in timetable' : '班表今日已無班次') : <a href={k === 'toTaipei' ? OPERATOR_TIMETABLES.taipei : OPERATOR_TIMETABLES.inbound} target="_blank" rel="noopener noreferrer">{pick(CHECK_OPERATOR, l)}</a>)}
         </b>
       </li>
@@ -812,11 +812,11 @@ function MoveLens({
           <p>
             {hasScheduledTrips
               ? (l === 'en'
-                ? 'For the 佑民醫院 (Youmin Hospital) transfer, confirm a campus departure and the main-line 9025 connection with the operators.'
-                : '如需在佑民醫院轉乘，請先向業者確認中大出發班次及 9025 主線銜接。')
+                ? <>For the <span lang="zh-Hant">佑民醫院</span> (Youmin Hospital) transfer, confirm a campus departure and the main-line 9025 connection with the operators.</>
+                : <span lang="zh-Hant">如需在佑民醫院轉乘，請先向業者確認中大出發班次及 9025 主線銜接。</span>)
               : (l === 'en'
                 ? 'The published 9025A, 172/173, and inbound 132/133 schedules show no remaining trips. Check the operator for other services.'
-                : '9025A、172/173 與 132/133 進校班表今日已無後續班次。其他班次請向業者查詢。')}
+                : <span lang="zh-Hant">9025A、172/173 與 132/133 進校班表今日已無後續班次。其他班次請向業者查詢。</span>)}
           </p>
         </div>
       )}
@@ -917,6 +917,10 @@ export function App() {
   const [dirAttempt, setDirAttempt] = useState(0);
   const [layers, setLayers] = useState<Set<Layer>>(() => new Set<Layer>(['b3d', 'nbs', 'green', 'water', 'flow']));
   const toggleLayer = (k: Layer) => setLayers(prev => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
+
+  useEffect(() => {
+    document.documentElement.lang = l === 'en' ? 'en' : 'zh-Hant';
+  }, [l]);
 
   // Each feed can render as soon as it arrives and has its own request deadline.
   useEffect(() => {

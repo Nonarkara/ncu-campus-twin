@@ -71,18 +71,18 @@ export function FindLens({ dir, status, onRetry, onFocusBuilding, hasFootprint, 
         <details key={c.key + String(open)} className="cat" open={open || c.key === 'safety'}>
           <summary className="h">{CAT[c.key]?.[l === 'en' ? 0 : 1] ?? c.key} <small>{c.entries.length}</small></summary>
           <ul className="dir">
-            {c.entries.map((e, i) => {
+            {c.entries.map(e => {
               const tels = e.tels ?? [];
               const name = l === 'en' ? e.en ?? e.zh : e.zh ?? e.en;
               const alt = l === 'en' ? (e.en ? e.zh : null) : e.en;
               return (
-                <li key={i}>
+                <li key={e.url || `${e.zh ?? ''}-${e.en ?? ''}`}>
                   <a href={e.url} target="_blank" rel="noopener noreferrer">{name}</a>
-                  {alt && <span className="alt">{alt}</span>}
+                  {alt && <span className="alt" lang={l === 'en' ? 'zh-Hant' : 'en'}>{alt}</span>}
                   <span className="meta">
                     {e.capacity && <a className="cap" href={e.capacity.source} target="_blank" rel="noopener noreferrer">
                       {e.capacity.value.toLocaleString('en-US')} {UNIT[e.capacity.unit]?.[l === 'en' ? 0 : 1] ?? e.capacity.unit}
-                      {e.capacity.stale && (l === 'en' ? ` (${e.capacity.stale}, stale)` : `（${e.capacity.stale} 年，過時）`)}</a>}
+                      {e.capacity.stale && (l === 'en' ? ` (${e.capacity.stale}, stale)` : <span lang="zh-Hant">（{e.capacity.stale} 年，過時）</span>)}</a>}
                     {tels.length === 1 && <a href={tels[0].href}>{l === 'en' ? (e.phone ?? '').replace(/分機\s*/g, 'ext. ') : e.phone}</a>}
                     {tels.length > 1 && tels.map(t => <a key={t.href} href={t.href}>{l === 'en' ? t.label.replace(/分機\s*/g, 'ext. ') : t.label}</a>)}
                     {!tels.length && e.phone && <span>{l === 'en' ? e.phone.replace(/分機\s*/g, 'ext. ') : e.phone}</span>}

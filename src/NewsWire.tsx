@@ -50,6 +50,7 @@ export function NewsTicker({ news, l }: { news: NewsPayload | null; l: L }) {
     <div
       className="ticker"
       role="region"
+      lang={l === 'zh' ? 'zh-Hant' : 'en'}
       aria-label={l === 'en' ? 'NCU news wire' : '中大新聞快訊'}
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
@@ -57,7 +58,7 @@ export function NewsTicker({ news, l }: { news: NewsPayload | null; l: L }) {
       onBlur={() => setHovering(false)}
     >
       <span className={`tk-scope ${cur.scope === 'ncu' ? 'ncu' : ''}`}>
-        {cur.scope === 'ncu' ? 'NCU' : (l === 'en' ? 'TYN' : '桃園')}
+        {cur.scope === 'ncu' ? 'NCU' : (l === 'en' ? 'TYN' : <span lang="zh-Hant">桃園</span>)}
       </span>
       <a className="tk-link" href={cur.url} target="_blank" rel="noopener noreferrer" title={cur.title}>
         {cur.title}

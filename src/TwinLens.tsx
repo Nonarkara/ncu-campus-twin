@@ -107,10 +107,10 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, v
   return (
     <>
       {ndvi && (
-        <div className="hero">
+        <div className="hero" lang={l === 'zh' ? 'zh-Hant' : 'en'}>
           <b>{ndvi.green_share_now}<small>%</small></b>
           <p>
-            {l === 'en' ? 'of compared cells meet the vegetation threshold, ' : '有效網格達植被門檻，'}
+            {l === 'en' ? 'of compared cells meet the vegetation threshold, ' : <span lang="zh-Hant">有效網格達植被門檻，</span>}
             <span className={delta !== null && delta <= -2 ? 'observed-loss' : ''}>
               {delta !== null && (delta > 0 ? '+' : '')}{delta}{' '}
               {l === 'en'

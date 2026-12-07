@@ -93,7 +93,7 @@ export function HourlyStrip({
       )}
 
       {ticks.map(i => (
-        <text key={i} x={padL + (i / Math.max(1, hourly.length - 1)) * plotW} y={H - 2} textAnchor={i === 0 ? 'start' : i === hourly.length - 1 ? 'end' : 'middle'} className="ax">
+        <text key={hourly[i].hm} x={padL + (i / Math.max(1, hourly.length - 1)) * plotW} y={H - 2} textAnchor={i === 0 ? 'start' : i === hourly.length - 1 ? 'end' : 'middle'} className="ax">
           {hourly[i].hm.slice(0, 2)}h
         </text>
       ))}
@@ -121,7 +121,7 @@ export function IslandChart({ sim, l }: { sim: IslandSimulation; l: 'en' | 'zh' 
   const maxPv = Math.max(steps[0]?.loadKw ?? 500, ...steps.map(s => s.pvKw), 250);
 
   return (
-    <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={l === 'en' ? '8-hour BESS state of charge during islanding' : '孤島運轉 8 小時電池電量曲線'}>
+    <svg className="chart" lang={l === 'zh' ? 'zh-Hant' : 'en'} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={l === 'en' ? '8-hour BESS state of charge during islanding' : '孤島運轉 8 小時電池電量曲線'}>
       {/* Grid */}
       <line x1={padL} y1={padT} x2={W - padR} y2={padT} stroke="var(--line)" />
       <line x1={padL} y1={ySoc(50)} x2={W - padR} y2={ySoc(50)} stroke="var(--line)" />
@@ -130,7 +130,7 @@ export function IslandChart({ sim, l }: { sim: IslandSimulation; l: 'en' | 'zh' 
 
       {/* 4h LOI target vertical rule */}
       <line x1={x4h} y1={padT} x2={x4h} y2={padT + plotH} stroke="var(--amber)" strokeWidth="1" strokeDasharray="3 2" />
-      <text x={x4h + 3} y={padT + 8} className="ax accent">{l === 'en' ? '4h LOI' : '4時目標'}</text>
+      <text x={x4h + 3} y={padT + 8} className="ax accent">{l === 'en' ? '4h LOI' : <tspan lang="zh-Hant">4時目標</tspan>}</text>
 
       {/* PV contribution bars (bottom-aligned, subtle) */}
       {steps.map((s, i) => {
@@ -151,7 +151,7 @@ export function IslandChart({ sim, l }: { sim: IslandSimulation; l: 'en' | 'zh' 
       {/* Battery SoC line */}
       <path d={socPath} fill="none" stroke={sim.passes4h ? 'var(--ink)' : 'var(--amber)'} strokeWidth="2" />
       {pts.slice(1).map((p, i) => (
-        <circle key={i} cx={p[0]} cy={p[1]} r="2" fill={sim.passes4h ? 'var(--ink)' : 'var(--amber)'} />
+        <circle key={steps[i]?.hourOffset ?? i} cx={p[0]} cy={p[1]} r="2" fill={sim.passes4h ? 'var(--ink)' : 'var(--amber)'} />
       ))}
 
       {/* Y labels */}
@@ -160,7 +160,7 @@ export function IslandChart({ sim, l }: { sim: IslandSimulation; l: 'en' | 'zh' 
 
       {/* X labels */}
       {[0, 2, 4, 6, n - 1].filter((v, i, a) => v < n && a.indexOf(v) === i).map(i => (
-        <text key={i} x={xAt(i)} y={H - 2} textAnchor={i === 0 ? 'start' : 'middle'} className="ax">
+        <text key={steps[i].hourOffset} x={xAt(i)} y={H - 2} textAnchor={i === 0 ? 'start' : 'middle'} className="ax">
           {steps[i].hm.slice(0, 2)}h
         </text>
       ))}

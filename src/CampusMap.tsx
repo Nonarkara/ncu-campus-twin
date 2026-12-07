@@ -760,9 +760,9 @@ export function CampusMap({
   }
 
   return (
-    <div className="map" id="map">
+    <div className="map" id="map" lang={l === 'zh' ? 'zh-Hant' : 'en'}>
       <div className="mapctl">
-        <button aria-pressed={!photo} onClick={() => setPhoto(false)}>{l === 'en' ? 'Plan' : '平面'}</button>
+        <button aria-pressed={!photo} onClick={() => setPhoto(false)}>{l === 'en' ? 'Plan' : <span lang="zh-Hant">平面</span>}</button>
         <button aria-pressed={photo} onClick={() => setPhoto(true)}>{l === 'en' ? 'Photo' : '航照'}</button>
         <button aria-pressed={showLabels} onClick={() => setShowLabels(s => !s)}>{l === 'en' ? 'Labels' : '標註'}</button>
         {showStudents && (
