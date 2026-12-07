@@ -1,5 +1,7 @@
 // Edge: static assets + /api/today. Fetches open feeds, wraps each in {source, tier, asOf}, runs the Today engine.
-import { buildToday, isRecent, PM25_MAX_AGE_MS, type Feed, type Forecast, type Air } from '../src/shared/today';
+import pkg from '../package.json';
+import { BUILD_SHA } from '../src/shared/build-info.generated';
+import { buildToday, type Feed, type Forecast, type Air } from '../src/shared/today';
 import { stationFeed } from '../src/shared/station-aqi';
 import { readStationAqi, updateStationAqi } from './station-aqi';
 import { LOCAL_LIVE_MAX_AGE_MS, parseVDLive, VDS, type Live } from '../src/shared/live';
@@ -17,49 +19,61 @@ import {
 interface Env { ASSETS: Fetcher; LIVE: KVNamespace; DEV?: string; BUILD?: string }
 const LAT = 24.9684, LON = 121.1916; // OSM relation/18727079 centre
 
-async function getJson(url: string, ms = 12000) {
+async function getJson<T>(url: string, ms = 12000): Promise<T> {
   const r = await fetch(url, { signal: AbortSignal.timeout(ms), headers: { 'user-agent': 'ncu-campus-twin/0.1' } });
   if (!r.ok) throw new Error(`${r.status} ${url}`);
-  return r.json() as Promise<any>;
+  return r.json() as Promise<T>;
+}
+
+interface OpenMeteoForecastRaw {
+  hourly?: {
+    time?: string[];
+    precipitation?: number[];
+    precipitation_probability?: number[];
+    temperature_2m?: number[];
+    wind_gusts_10m?: number[];
+    uv_index?: number[];
+    shortwave_radiation?: number[];
+  };
+}
+
+interface OpenMeteoAirRaw {
+  current?: { time?: string; pm2_5?: number | null };
 }
 
 async function forecast(now: Date): Promise<Feed<Forecast>> {
   const source = 'Open-Meteo forecast';
   try {
-    const j = await getJson(`https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&timezone=Asia%2FTaipei&forecast_days=2` +
+    const j = await getJson<OpenMeteoForecastRaw>(`https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&timezone=Asia%2FTaipei&forecast_days=2` +
       '&hourly=precipitation,precipitation_probability,temperature_2m,wind_gusts_10m,uv_index,shortwave_radiation&wind_speed_unit=ms');
     const h = j.hourly;
-    if (![h.time, h.precipitation, h.precipitation_probability, h.temperature_2m, h.wind_gusts_10m, h.uv_index].every(Array.isArray)) {
+    if (!h || ![h.time, h.precipitation, h.precipitation_probability, h.temperature_2m, h.wind_gusts_10m, h.uv_index].every(Array.isArray)) {
       throw new Error('Incomplete hourly forecast');
     }
     // asOf = the forecast hour the 'now' values come from (Asia/Taipei slot), not the request time
     const slot = new Date(now.getTime() + 8 * 3600e3).toISOString().slice(0, 13) + ':00';
     const asOf = (h.time as string[]).includes(slot) ? `${slot}:00+08:00` : null;
     return { meta: { source, tier: 'forecast', asOf },
-      data: { time: h.time, precip: h.precipitation, prob: h.precipitation_probability, temp: h.temperature_2m, gust: h.wind_gusts_10m, uv: h.uv_index, ghi: h.shortwave_radiation } };
+      data: {
+        time: h.time!,
+        precip: h.precipitation!,
+        prob: h.precipitation_probability!,
+        temp: h.temperature_2m!,
+        gust: h.wind_gusts_10m!,
+        uv: h.uv_index!,
+        ghi: h.shortwave_radiation,
+      } };
   } catch { return { data: null, meta: { source, tier: 'unavailable', asOf: null } }; }
 }
 
-const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-
-/** Civil IoT micro-sensors within ~3 km (service ends 2026-12-01), else CAMS model. Never zero-fills. */
+/** Open-Meteo CAMS modeled PM2.5 fallback. (Civil IoT sta.colife.org.tw retired 2026-12-01; archive in var/civiliot/. Official MOENV station AQI is served via /api/live.) */
 async function air(): Promise<Feed<Air>> {
-  try {
-    const f = encodeURIComponent(`geo.distance(Locations/location,geography'POINT(${LON} ${LAT})') lt 0.03`);
-    const e = encodeURIComponent("Datastreams($filter=name eq 'PM2.5';$expand=Observations($top=1;$orderby=phenomenonTime desc))");
-    const j = await getJson(`https://sta.colife.org.tw/STA_AirQuality_EPAIoT/v1.0/Things?$filter=${f}&$expand=${e}&$top=100`, 1800);
-    const now = Date.now();
-    const obs = (j.value as any[]).flatMap(t => t.Datastreams ?? []).flatMap((d: any) => d.Observations ?? [])
-      .filter((o: any) => typeof o.result === 'number' && o.result > 0 && isRecent(o.phenomenonTime, now, PM25_MAX_AGE_MS));
-    if (obs.length >= 3) {
-      const latest = obs.map((o: any) => o.phenomenonTime).sort().at(-1);
-      return { data: { pm25: median(obs.map((o: any) => o.result)), n: obs.length, observedAt: latest },
-        meta: { source: 'Civil IoT micro-sensors ≤3 km', tier: 'live', asOf: latest } };
-    }
-  } catch { /* fall through to model */ }
   const source = 'Open-Meteo CAMS model';
   try {
-    const j = await getJson(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${LAT}&longitude=${LON}&current=pm2_5&timezone=Asia%2FTaipei`);
+    const j = await getJson<OpenMeteoAirRaw>(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${LAT}&longitude=${LON}&current=pm2_5&timezone=Asia%2FTaipei`);
+    if (typeof j.current?.pm2_5 !== 'number' || !j.current.time) {
+      throw new Error('Incomplete CAMS response');
+    }
     const t = `${j.current.time}:00+08:00`; // Open-Meteo returns local time (timezone=Asia/Taipei) without an offset
     return { data: { pm25: j.current.pm2_5, n: 0, observedAt: t }, meta: { source, tier: 'modeled', asOf: t } };
   } catch { return { data: null, meta: { source, tier: 'unavailable', asOf: null } }; }
@@ -103,8 +117,21 @@ export default {
     if (url.pathname === '/api/health') return secure(await health(env));
     if (url.pathname === '/api/live') return secure(await live(env));
     if (url.pathname === '/api/news') return secure(await news(env, url, ctx));
-    if (url.pathname !== '/api/today') return secure(await env.ASSETS.fetch(req));
-    return secure(await today(url, ctx));
+    if (url.pathname === '/api/today') return secure(await today(url, ctx));
+    if (url.pathname.startsWith('/api/')) {
+      return secure(new Response(JSON.stringify({ error: 'Not found' }), {
+        status: 404,
+        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      }));
+    }
+    const assetRes = await env.ASSETS.fetch(req);
+    if (assetRes.status === 404) {
+      return secure(new Response('Not found', {
+        status: 404,
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+      }));
+    }
+    return secure(assetRes);
   },
 };
 
@@ -245,8 +272,9 @@ async function health(env: Env): Promise<Response> {
   return new Response(
     JSON.stringify({
       status,
+      version: pkg.version,
       checkedAt: new Date(nowMs).toISOString(),
-      build: env.BUILD ?? null,
+      build: env.BUILD ?? BUILD_SHA,
       loops: {
         aqi: { tier: aqiMeta.tier, asOf: aqiMeta.asOf, lastAttemptAt: aqi?.lastAttemptAt ?? null,
           lastSuccessAt: aqi?.lastSuccessAt ?? null, outcome: aqi?.outcome ?? null, httpStatus: aqi?.httpStatus ?? null },

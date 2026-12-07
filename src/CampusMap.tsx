@@ -1,7 +1,8 @@
 import { useSnapshot } from './useSnapshot';
 import { isSurroundingsSnapshot } from './shared/snapshots';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Layer, Ndvi, VegetationView } from './TwinLens';
+import type { Eco, Layer, Ndvi, VegetationView } from './TwinLens';
+import type { GeoJSON } from 'geojson';
 import { makeWalkers, walkerFeatures, type CampusLayers, type ParkingKind } from './shared/campus-layers';
 import type { Appearance } from './shared/appearance';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
@@ -14,6 +15,7 @@ import {
   type StyleSpecification,
   type ExpressionSpecification,
   type GeoJSONSource,
+  type MapLayerMouseEvent,
 } from 'maplibre-gl';
 import {
   CAMPUS_ANCHORS,
@@ -29,7 +31,7 @@ setWorkerUrl(workerUrl);
 
 export type Lens = 'today' | 'twin' | 'power' | 'move' | 'find';
 export interface TwinData {
-  eco: any;
+  eco: Eco | null;
   campusLayers: CampusLayers | null;
   ndvi: Ndvi | null;
   vegetationView: VegetationView;
@@ -385,10 +387,10 @@ export function CampusMap({
       });
 
       for (const id of ['docks', 'vd', 'bio']) {
-        m.on('mousemove', id, (e: any) => { const f = e.features?.[0]; if (f) setHoverText(JSON.stringify({ kind: id, p: f.properties })); });
+        m.on('mousemove', id, (e: MapLayerMouseEvent) => { const f = e.features?.[0]; if (f) setHoverText(JSON.stringify({ kind: id, p: f.properties })); });
         m.on('mouseleave', id, () => setHoverText(null));
         // touch has no hover: a tap shows the same line
-        m.on('click', id, (e: any) => { const f = e.features?.[0]; if (f) setHoverText(JSON.stringify({ kind: id, p: f.properties })); });
+        m.on('click', id, (e: MapLayerMouseEvent) => { const f = e.features?.[0]; if (f) setHoverText(JSON.stringify({ kind: id, p: f.properties })); });
       }
       for (const id of ['parking-area', 'parking-point', 'parking-label']) {
         const identify = (e: { features?: { properties: unknown }[] }) => {
@@ -400,25 +402,26 @@ export function CampusMap({
       }
       m.on('mouseenter', 'nbs', () => { m.getCanvas().style.cursor = 'pointer'; });
       m.on('mouseleave', 'nbs', () => { m.getCanvas().style.cursor = ''; setHoverText(null); });
-      m.on('mousemove', 'nbs', (e: any) => {
+      m.on('mousemove', 'nbs', (e: MapLayerMouseEvent) => {
         const f = e.features?.[0];
         if (f) setHoverText(JSON.stringify({ kind: 'nbs', p: f.properties }));
       });
-      m.on('click', 'nbs', (e: any) => {
+      m.on('click', 'nbs', (e: MapLayerMouseEvent) => {
         const f = e.features?.[0];
-        if (f?.properties?.id) onSelectNbsRef.current(f.properties.id);
+        if (f?.properties?.id) onSelectNbsRef.current(String(f.properties.id));
       });
       let hovered: string | null = null;
       for (const layerId of ['bld', 'bld-3d']) {
-        m.on('mousemove', layerId, (e: any) => {
+        m.on('mousemove', layerId, (e: MapLayerMouseEvent) => {
           m.getCanvas().style.cursor = 'pointer';
           const f = e.features?.[0];
           if (!f) return;
-          if (hovered && hovered !== f.properties.id) {
+          const fid = String(f.properties?.id ?? '');
+          if (hovered && hovered !== fid) {
             m.setFeatureState({ source: 'bld', id: hovered }, { hover: false });
           }
-          hovered = f.properties.id;
-          m.setFeatureState({ source: 'bld', id: hovered! }, { hover: true });
+          hovered = fid;
+          if (hovered) m.setFeatureState({ source: 'bld', id: hovered }, { hover: true });
           setHoverText(JSON.stringify({ kind: 'bld', p: f.properties }));
         });
         m.on('mouseleave', layerId, () => {
@@ -427,21 +430,21 @@ export function CampusMap({
           hovered = null;
           setHoverText(null);
         });
-        m.on('click', layerId, (e: any) => {
+        m.on('click', layerId, (e: MapLayerMouseEvent) => {
           const f = e.features?.[0];
-          if (f?.properties?.id) onSelectBuildingRef.current(f.properties.id);
+          if (f?.properties?.id) onSelectBuildingRef.current(String(f.properties.id));
         });
       }
 
       m.on('mouseenter', 'stops', () => { m.getCanvas().style.cursor = 'pointer'; });
       m.on('mouseleave', 'stops', () => { m.getCanvas().style.cursor = ''; setHoverText(null); });
-      m.on('mousemove', 'stops', (e: any) => {
+      m.on('mousemove', 'stops', (e: MapLayerMouseEvent) => {
         const f = e.features?.[0];
-        if (f?.properties?.name) setHoverText(JSON.stringify({ kind: 'stop', name: f.properties.name }));
+        if (f?.properties?.name) setHoverText(JSON.stringify({ kind: 'stop', name: String(f.properties.name) }));
       });
-      m.on('click', 'stops', (e: any) => {
+      m.on('click', 'stops', (e: MapLayerMouseEvent) => {
         const f = e.features?.[0];
-        if (f?.properties?.name) onSelectStopRef.current(f.properties.name);
+        if (f?.properties?.name) onSelectStopRef.current(String(f.properties.name));
       });
 
       setReady(true);
@@ -604,7 +607,7 @@ export function CampusMap({
   useEffect(() => {
     const m = map.current;
     if (!m || !ready) return;
-    const set = (id: string, d: any) => (m.getSource(id) as GeoJSONSource | undefined)?.setData(d ?? EMPTY_FC);
+    const set = (id: string, d: GeoJSON | undefined) => (m.getSource(id) as GeoJSONSource | undefined)?.setData(d ?? EMPTY_FC);
     set('ndvi', twin.ndvi?.grid);
     set('water', twin.eco?.water);
     set('parking', twin.campusLayers?.parking);

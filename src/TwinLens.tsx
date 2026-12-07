@@ -57,9 +57,11 @@ const CLASS: Record<string, [string, string]> = {
 
 export interface Eco {
   meta: Meta & { fetchedAt?: string };
+  water?: FeatureCollection;
   onCampusWater: { name: string; k: string }[];
   parking: { features: { properties: { k: string; capacity: number | null } }[] };
   bio: { records: number; species: number; byClass: Record<string, number>; datasets: Record<string, number>; years: [number, number]; pinned: number; pinRule: string;
+    pins?: FeatureCollection;
     top: { sci: string; vn: string | null; n: number }[] };
 }
 type Variation = 'higher' | 'lower' | 'other';

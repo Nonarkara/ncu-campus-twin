@@ -25,12 +25,25 @@ export const VDS: { id: string; label: [string, string]; dir: 'S' | 'N'; kind: '
 /** Below this mainline speed the road is shown as slow (house rule; free flow here is ~100 km/h). */
 export const SLOW_KMH = 40;
 
-export function parseYouBike(rows: any[], ids = DOCKS): Dock[] {
+interface YouBikeRow {
+  station_no?: string;
+  name_tw?: string;
+  name_en?: string;
+  parking_spaces?: number;
+  available_spaces?: number;
+  empty_spaces?: number;
+  lng?: string | number;
+  lat?: string | number;
+  updated_at?: string;
+}
+
+export function parseYouBike(rows: unknown[], ids = DOCKS): Dock[] {
+  const list = rows as YouBikeRow[];
   return ids.flatMap(id => {
-    const s = rows.find(r => r.station_no === id);
+    const s = list.find(r => r && typeof r === 'object' && r.station_no === id);
     if (!s || typeof s.parking_spaces !== 'number') return [];
-    return [{ id, zh: s.name_tw, en: s.name_en, capacity: s.parking_spaces, bikes: s.available_spaces, free: s.empty_spaces,
-      lon: +s.lng, lat: +s.lat, at: String(s.updated_at).replace(' ', 'T') + '+08:00' }];
+    return [{ id, zh: String(s.name_tw ?? ''), en: String(s.name_en ?? ''), capacity: s.parking_spaces, bikes: Number(s.available_spaces ?? 0), free: Number(s.empty_spaces ?? 0),
+      lon: +(s.lng ?? 0), lat: +(s.lat ?? 0), at: String(s.updated_at ?? '').replace(' ', 'T') + '+08:00' }];
   });
 }
 
