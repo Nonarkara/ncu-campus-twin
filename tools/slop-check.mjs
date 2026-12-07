@@ -174,6 +174,7 @@ const PAGE_FN = function (opts) {
     const b = el.getBoundingClientRect();
     if (b.width <= 0 || b.height <= 0 || b.bottom < 0 || b.top > vh) continue;
     const cx = b.left + b.width / 2, cy = b.top + b.height / 2;
+    if (cx < 0 || cy < 0 || cx >= vw || cy >= vh) continue;
     if (!hit(el, cx, cy)) {
       F.push({ pattern: 'SP-13', severity: 'S0', selector: sel(el), evidence: { centre: [Math.round(cx), Math.round(cy)], top: sel(document.elementsFromPoint(cx, cy)[0]) }, fix: 'pointer-events:none on decoration; wire or remove; RB-02' });
       continue;
@@ -319,12 +320,13 @@ const PAGE_FN = function (opts) {
     }
   }
 
-  // SP-03 dup 3-gram
-  const secs = [...document.querySelectorAll('section,main>div')].map(s => (s.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase());
+  // SP-03 dup 3-gram (skip ancestor/descendant pairs so a wrapper isn't compared against its own child)
+  const secEls = [...document.querySelectorAll('section,main>div')];
+  const secs = secEls.map(s => (s.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase());
   const grams = t => { const g = new Set(); for (let i = 0; i < t.length - 2; i++) g.add(t.slice(i, i + 3)); return g; };
   const substantial = t => { const w = t.split(/\s+/).filter(Boolean).length; const cjk = /[\u0E00-\u0E7F\u4E00-\u9FFF]/.test(t); return cjk ? t.length >= 350 : (w >= 180 || t.length >= 100); };
   for (let i = 0; i < secs.length; i++) for (let j = i + 1; j < secs.length; j++) {
-    if (!secs[i] || !secs[j]) continue;
+    if (!secs[i] || !secs[j] || secEls[i].contains(secEls[j]) || secEls[j].contains(secEls[i])) continue;
     const a = grams(secs[i]), b = grams(secs[j]);
     let inter = 0; for (const g of a) if (b.has(g)) inter++;
     const cont = inter / Math.max(1, Math.min(a.size, b.size));
