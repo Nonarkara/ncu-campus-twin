@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rendered geometry fixtures</title>
+<style>
+  html, body { margin: 0; overflow-x: clip; }
+  #map { height: 62vh; background: #fbf6e8; }
+  canvas { width: 100%; height: 100%; }
+  button { font-size: 16px; line-height: 22px; }
+  #covered, #offscreen, #edge, #mask { position: absolute; padding: 0; }
+  #covered { top: 825px; left: 40px; width: 140px; height: 60px; }
+  #mask { top: 821px; left: 35px; width: 150px; height: 30px; background: #fff; z-index: 2; }
+  #offscreen { top: 900px; left: 4px; }
+  #edge { top: 660px; right: -60px; width: 140px; height: 40px; }
+  #oversized { height: 86px; }
+  .maplibregl-ctrl-scale, .maplibregl-ctrl-attrib { position: absolute; top: 480px; left: 20px; width: 80px; height: 25px; }
+  .maplibregl-ctrl-attrib { left: 40px; }
+  @media (prefers-reduced-motion: reduce) { body { scroll-behavior: auto; } }
+</style>
+<div id="map" data-map-ready="false">
+  <span class="maplibregl-ctrl-scale">100 m</span>
+  <span class="maplibregl-ctrl-attrib">Sources</span>
+</div>
+<button id="covered" aria-label="Covered example">Covered</button>
+<div id="mask"></div>
+<button id="offscreen">Offscreen</button>
+<button id="edge">Clipped</button>
+<button id="oversized" data-compact>Read</button>
+<p>Readings from <a id="inline-source" href="#map">OSM</a> include observation dates.</p>
+<small><a id="standalone-link" href="#map">Read</a></small>
+</html>

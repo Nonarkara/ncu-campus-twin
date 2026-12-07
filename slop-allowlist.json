@@ -6,13 +6,5 @@
     "owner": "Non",
     "styleAnchor": "STYLE.md#L5-L6",
     "expires": "2027-12-01"
-  },
-  {
-    "pattern": "MSH-02",
-    "selector": "*",
-    "reason": "Console data-surface panels and docked map instruments are governed by STYLE.md 400px panel + >=60% map split and O17",
-    "owner": "Non",
-    "styleAnchor": "STYLE.md#L9-L10",
-    "expires": "2027-12-01"
   }
 ]

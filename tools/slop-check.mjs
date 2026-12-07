@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inspectMapGeometry } from './map-geometry.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -15,16 +16,20 @@ const optVal = (n, fallback) => {
 };
 
 const FIXTURE = flag('--fixture');
-const MAP = flag('--map');
+const CAMPUS = flag('--ncu');
+const MAP = flag('--map') || CAMPUS;
 const WIDE = flag('--wide');
 const SHOTS = flag('--shots');
 const STRESS = flag('--stress');
 const outDir = optVal('--out', './slop-out');
 const allowlistPath = optVal('--allowlist', null);
-let URL_ = argv.find((a, idx) => !a.startsWith('--') && idx > 0 ? !['--out', '--allowlist'].includes(argv[idx - 1]) : !a.startsWith('--'));
+const locale = optVal('--locale', 'en-US');
+const appearance = optVal('--appearance', 'light');
+const valuedOptions = ['--out', '--allowlist', '--locale', '--appearance'];
+let URL_ = argv.find((arg, i) => !arg.startsWith('--') && !valuedOptions.includes(argv[i - 1]));
 
 if (!FIXTURE && !URL_) {
-  console.error('usage: node tools/slop-check.mjs <url> [--map] [--wide] [--shots] [--stress] [--allowlist file] [--out dir]');
+  console.error('usage: node tools/slop-check.mjs <url> [--map|--ncu] [--wide] [--shots] [--stress] [--locale name] [--appearance light|dark] [--allowlist file] [--out dir]');
   console.error('   or: node tools/slop-check.mjs --fixture');
   process.exit(64);
 }
@@ -46,9 +51,10 @@ const exe = process.env.CHROME_PATH || undefined;
 let fixtureServer = null;
 if (FIXTURE) {
   const html = fs.readFileSync(path.join(__dirname, '__fixtures__/slop-fixture.html'), 'utf8');
+  const regressions = fs.readFileSync(path.join(__dirname, '__fixtures__/geometry-regressions.html'), 'utf8');
   fixtureServer = http.createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    res.end(html);
+    res.end(_req.url === '/geometry' ? regressions : html);
   });
   await new Promise(resolve => fixtureServer.listen(0, '127.0.0.1', resolve));
   const { port } = fixtureServer.address();
@@ -68,7 +74,7 @@ if (allowlistPath && fs.existsSync(allowlistPath)) {
 
 const isAllowed = (pattern, severity, selector) => {
   if (severity === 'S0') return false;
-  return allowlist.some(a => a.pattern === pattern && (a.selector === '*' || a.selector === selector || (selector && selector.includes(a.selector))));
+  return allowlist.some(a => a.pattern === pattern && a.selector === selector && a.selector !== '*');
 };
 
 const VPS = FIXTURE
@@ -119,7 +125,7 @@ const PAGE_FN = function (opts) {
   };
   const clipAnc = el => {
     let p = el.parentElement;
-    while (p) {
+    while (p && p !== document.body && p !== doc) {
       const s = getComputedStyle(p);
       if (/(hidden|clip|auto|scroll)/.test(s.overflowX)) return p;
       p = p.parentElement;
@@ -133,10 +139,7 @@ const PAGE_FN = function (opts) {
     const a = m && m[1].split(',')[3] !== undefined ? parseFloat(m[1].split(',')[3]) : (bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent' ? 1 : 0);
     return a >= 0.5 || /^(IMG|CANVAS|VIDEO|SVG)$/.test(el.tagName) || (el.textContent || '').trim().length > 0;
   };
-  const hit = (el, x, y) => {
-    const st = document.elementsFromPoint(x, y);
-    return st.some(n => n === el || el.contains(n) || n.contains(el));
-  };
+  const hit = (el, x, y) => el.contains(document.elementFromPoint(x, y));
 
   // SP-01 offenders + SP-12 text spill
   const overflowX = doc.scrollWidth - vw;
@@ -171,14 +174,44 @@ const PAGE_FN = function (opts) {
   // SP-04/13 occlusion + AX-02 effective tap
   const controls = [...document.querySelectorAll('a,button,[role="button"],input,select,textarea')];
   for (const el of controls) {
+    if (el.matches(':disabled, [aria-disabled="true"]') || el.closest('[inert], [aria-hidden="true"]')) continue;
     const b = el.getBoundingClientRect();
-    if (b.width <= 0 || b.height <= 0 || b.bottom < 0 || b.top > vh) continue;
-    const cx = b.left + b.width / 2, cy = b.top + b.height / 2;
-    if (cx < 0 || cy < 0 || cx >= vw || cy >= vh) continue;
-    if (!hit(el, cx, cy)) {
-      F.push({ pattern: 'SP-13', severity: 'S0', selector: sel(el), evidence: { centre: [Math.round(cx), Math.round(cy)], top: sel(document.elementsFromPoint(cx, cy)[0]) }, fix: 'pointer-events:none on decoration; wire or remove; RB-02' });
+    const style = getComputedStyle(el);
+    if (b.width <= 0 || b.height <= 0 || style.visibility !== 'visible') continue;
+    let left = Math.max(0, b.left), right = Math.min(vw, b.right);
+    let top = Math.max(0, b.top), bottom = Math.min(vh, b.bottom);
+    if (bottom <= top || right <= left) continue;
+    if ((b.right > vw + 2 || b.left < -2) && !clipAnc(el)) {
+      F.push({ pattern: 'SP-01', severity: 'S0', selector: sel(el),
+        evidence: { left: Math.round(b.left), right: Math.round(b.right), viewportWidth: vw },
+        fix: 'Fit the actual control in the viewport.' });
+    }
+    for (let anc = el.parentElement; anc && anc !== document.body && anc !== doc; anc = anc.parentElement) {
+      const styles = getComputedStyle(anc);
+      const rect = anc.getBoundingClientRect();
+      if (/(hidden|clip|auto|scroll)/.test(styles.overflowX)) {
+        left = Math.max(left, rect.left);
+        right = Math.min(right, rect.right);
+      }
+      if (/(hidden|clip|auto|scroll)/.test(styles.overflowY)) {
+        top = Math.max(top, rect.top);
+        bottom = Math.min(bottom, rect.bottom);
+      }
+    }
+    if (bottom <= top || right <= left) continue;
+    const cx = (left + right) / 2, cy = (top + bottom) / 2;
+    const points = [[cx, cy], ...[0.25, 0.75].flatMap(x =>
+      [0.25, 0.75].map(y => [left + x * (right - left), top + y * (bottom - top)]))];
+    if (!points.some(([x, y]) => hit(el, x, y))) {
+      F.push({ pattern: 'SP-13', severity: 'S0', selector: sel(el), evidence: { centre: [Math.round(cx), Math.round(cy)], top: sel(document.elementFromPoint(cx, cy)) }, fix: 'Give the visible control a reachable pointer target.' });
       continue;
     }
+    if (el.matches('button[data-compact]') && b.height > 48 && b.height > 1.6 * (parseFloat(style.lineHeight) || parseFloat(style.fontSize))) {
+      F.push({ pattern: 'MSH-02', severity: 'S1', selector: sel(el), evidence: { height: Math.round(b.height) }, fix: 'Fit the visible box to its content and touch target.' });
+    }
+    // Inline prose sources share the line height of the surrounding text (WCAG 2.5.8).
+    if (style.display === 'inline' && el.matches('p > a, small > a') &&
+        [...el.parentNode.childNodes].some(node => node !== el && node.nodeName !== 'A' && /[\p{L}\p{N}]/u.test(node.textContent))) continue;
     const probes = [[cx - 21, cy], [cx + 21, cy], [cx, cy - 21], [cx, cy + 21]];
     const hitOk = probes.every(([x, y]) => x < 0 || y < 0 || x > vw || y > vh || hit(el, x, y));
     if ((b.width < 24 || b.height < 24) && !hitOk) {
@@ -203,29 +236,6 @@ const PAGE_FN = function (opts) {
     if (botStack > 56) F.push({ pattern: 'MP-02', severity: 'S1', selector: 'footer/fixed', evidence: { bottomStack: Math.round(botStack), rule: '<=56' }, fix: 'RB-06; consent band counts (O20)' });
   } else if ((vw < 768 && (chromePct > 18 || topStack > 80 || botStack > 80)) || (vw >= 768 && chromePct > 12)) {
     F.push({ pattern: 'CH-01', severity: 'S1', selector: 'fixed/sticky', evidence: { chromePct, topStack: Math.round(topStack), bottomStack: Math.round(botStack) }, fix: 'RB-06 chrome diet' });
-  }
-
-  // MP-01 visible map share
-  if (opts.map) {
-    const mapEl = document.querySelector('#map,[data-map],.leaflet-container,.maplibregl-map,.map,main canvas');
-    if (mapEl) {
-      let mp = 0, tot = 0;
-      for (let iy = 0; iy < 32; iy++) for (let ix = 0; ix < 32; ix++) {
-        const x = (ix + 0.5) * vw / 32, y = (iy + 0.5) * vh / 32;
-        tot++;
-        const st = document.elementsFromPoint(x, y);
-        const dec = st.find(opaque);
-        if (dec && mapEl.contains(dec)) mp++;
-      }
-      const pct = Math.round(mp / tot * 100);
-      if (pct < 60 && [390, 1024, 1440].includes(vw)) {
-        F.push({ pattern: 'MP-01', severity: 'S1', selector: sel(mapEl), evidence: { firstScreenPct: pct, rule: '>=60' }, fix: 'RB-04 dock panels; slim bars; remove load modal' });
-      } else {
-        A.push({ pattern: 'MP-01', evidence: { firstScreenPct: pct, status: pct >= 60 ? 'pass' : 'info-non-gate-width' } });
-      }
-    } else {
-      F.push({ pattern: 'MP-01', severity: 'S1', selector: 'main', evidence: { mapEl: null }, fix: 'map element not found; verify selector' });
-    }
   }
 
   // LG-01 logo boxing
@@ -396,7 +406,7 @@ async function inspectRenderedFonts(page) {
 }
 
 for (const [width, height] of VPS) {
-  const page = await browser.newPage({ viewport: { width, height } });
+  const page = await browser.newPage({ viewport: { width, height }, locale, colorScheme: appearance, hasTouch: width < 900, isMobile: width < 900 && MAP, reducedMotion: 'reduce' });
   page.on('console', m => { if (['error', 'warning'].includes(m.type())) consoleMsgs.push(`[${width}] ${m.text().slice(0, 200)}`); });
   page.on('response', r => {
     if (r.status() >= 400) {
@@ -407,7 +417,24 @@ for (const [width, height] of VPS) {
       add('SP-17', same ? 'S1' : 'S2', width, u, { status: r.status(), sameSite: same, tile }, same ? 'fix asset path' : 'third-party/tile: degrade silently (MP-06)');
     }
   });
-  await page.goto(URL_, { waitUntil: 'networkidle', timeout: 30000 }).catch(() => {});
+  page.on('pageerror', error => add('SP-17', 'S1', width, 'application',
+    { message: error.message }, 'Repair the runtime error before evaluating layout.'));
+  try {
+    const response = await page.goto(URL_, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    if (!response?.ok()) throw new Error(`Document HTTP ${response?.status() ?? 'unavailable'}`);
+    if (CAMPUS) {
+      await page.locator('#lens-tab-today[aria-selected="true"]').waitFor({ timeout: 8000 });
+      await page.locator('#map[data-map-ready="true"]').waitFor({ timeout: 14000 });
+    }
+    if (!MAP && !FIXTURE && !await page.locator('body').innerText({ timeout: 4000 }).then(value => value.trim())) {
+      throw new Error('Empty document');
+    }
+    await page.evaluate(() => Promise.race([document.fonts.ready, new Promise(resolve => setTimeout(resolve, 1500))]));
+  } catch (error) {
+    add('SP-17', 'S1', width, 'document', { message: error.message }, 'Resolve navigation or application readiness before auditing.');
+    await page.close();
+    continue;
+  }
   if (STRESS) {
     await page.evaluate(() => {
       const S = ' Donaudampfschifffahrtsgesellschaftskapitän สถานีตรวจวัดระดับน้ำลุ่มน้ำเจ้าพระยาตอนล่างบริเวณปากคลองประปา 智慧城市数据平台综合监测预警系统';
@@ -415,6 +442,11 @@ for (const [width, height] of VPS) {
     });
   }
   const r = await page.evaluate(PAGE_FN, { map: MAP, stress: STRESS });
+  if (MAP) {
+    const map = await page.evaluate(inspectMapGeometry, { requireReady: CAMPUS, requireShare: [390, 1024, 1440].includes(width) });
+    for (const finding of map.findings) add(finding.pattern, finding.severity, width, finding.selector, finding.evidence, finding.fix);
+    if (map.ready) adv('MP-01', width, { firstScreenPct: +(map.share * 100).toFixed(2), status: map.findings.some(f => f.pattern === 'MP-01') ? 'below-budget' : 'measured' });
+  }
   const renderedFonts = await inspectRenderedFonts(page);
   if (renderedFonts.length) adv('RENDERED-FONTS', width, { renderedFonts });
   for (const f of r.findings) add(f.pattern, f.severity, width, f.selector, f.evidence, f.fix);
@@ -424,6 +456,35 @@ for (const [width, height] of VPS) {
     await page.screenshot({ path: path.join(outDir, `full-${width}.png`), fullPage: true });
   }
   await page.close();
+}
+
+if (FIXTURE) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await page.goto(new URL('/geometry', URL_).href);
+  const gate = await page.evaluate(inspectMapGeometry, { requireReady: true, requireShare: true });
+  const probe = await page.evaluate(PAGE_FN, { map: true, stress: false });
+  const required = [
+    ['blank map', !gate.ready && gate.findings.some(f => f.pattern === 'MP-01')],
+    ['hidden horizontal overflow', probe.findings.some(f => f.pattern === 'SP-01' && f.selector.includes('#edge'))],
+    ['covered partially visible control', probe.findings.some(f => f.pattern === 'SP-13' && f.selector.includes('#covered'))],
+    ['offscreen control', !probe.findings.some(f => f.pattern === 'SP-13' && f.selector.includes('#offscreen'))],
+    ['oversized compact control', probe.findings.some(f => f.pattern === 'MSH-02' && f.selector.includes('#oversized'))],
+    ['inline prose source', !probe.findings.some(f => f.pattern === 'AX-02' && f.selector.includes('#inline-source'))],
+    ['standalone small link', probe.findings.some(f => f.pattern === 'AX-02' && f.selector.includes('#standalone-link'))],
+  ];
+  await page.evaluate(() => {
+    document.querySelector('#map').dataset.mapReady = 'true';
+    document.querySelector('#map').append(document.createElement('canvas'));
+  });
+  const painted = await page.evaluate(inspectMapGeometry, { requireReady: true, requireShare: true });
+  required.push(['ready map', painted.ready && !painted.findings.some(f => f.pattern === 'MP-01')]);
+  required.push(['scale and attribution collision', painted.findings.some(f => f.pattern === 'MP-03')]);
+  await page.locator('#map canvas').evaluate(el => { el.style.visibility = 'hidden'; });
+  const hidden = await page.evaluate(inspectMapGeometry, { requireReady: true, requireShare: true });
+  required.push(['hidden canvas', !hidden.ready && hidden.findings.some(f => f.pattern === 'MP-01')]);
+  await page.close();
+  for (const [scenario, pass] of required) console.log(`GEOMETRY ${pass ? 'PASS' : 'FAIL'} ${scenario}`);
+  if (required.some(([, pass]) => !pass)) process.exitCode = 1;
 }
 
 await browser.close();
@@ -439,13 +500,14 @@ if (FIXTURE) {
     process.exit(1);
   }
   console.log('FIXTURE PASSED: all 10 Appendix B faults detected.');
-  process.exit(0);
+  process.exit(process.exitCode ?? 0);
 }
 
 const packet = {
   url: URL_,
   widths: VPS,
-  langs: 'run per locale URL (O21)',
+  locale,
+  appearance,
   findings,
   advisory,
   net4xx,

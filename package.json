@@ -16,11 +16,11 @@
     "test": "vitest run",
     "test:browser": "playwright test",
     "worker:dev": "wrangler dev",
-    "deploy": "npm test && npm run build && wrangler deploy",
+    "deploy": "npm run check:all && wrangler deploy",
     "solar-season": "node pipeline/solar-season.mjs",
     "check:slop": "node .non-slop/bin/non-slop.mjs scan . --baseline non-slop-baseline.json --fail-on=P1",
     "check:slop:fixture": "node tools/slop-check.mjs --fixture",
-    "check:all": "npm test && npm run build && npm run check:slop && npm run test:browser",
+    "check:all": "npm test && npm run build && npm run check:slop && npm run check:slop:fixture && npm run test:browser",
     "check": "npm run check:slop"
   },
   "dependencies": {
@@ -39,6 +39,6 @@
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "vitest": "^5.1.1",
-    "wrangler": "^4.166.0"
+    "wrangler": "^4.171.0"
   }
 }
