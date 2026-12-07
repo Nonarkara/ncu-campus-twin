@@ -1,4 +1,4 @@
-import { parseZhongli, type StationAqi } from '../src/shared/station-aqi';
+import { parseZhongli, readStationObservation, type StationAqi } from '../src/shared/station-aqi';
 
 export const STATION_AQI_KEY = 'zhongli_aqi_v1';
 const HOUR_MS = 3600e3;
@@ -19,10 +19,7 @@ export async function readStationAqi(kv: KVNamespace): Promise<StationSnapshot |
       !('lastSuccessAt' in row) || (row.lastSuccessAt !== null && typeof row.lastSuccessAt !== 'string') ||
       !('observation' in row)) return null;
     const snapshot = row as StationSnapshot;
-    const data = snapshot.observation;
-    if (data !== null &&
-      (!data || typeof data.publishedAt !== 'string' ||
-        (data.aqi !== null && (!Number.isInteger(data.aqi) || data.aqi < 0 || data.aqi > 500)))) return null;
+    if (snapshot.observation !== null && !readStationObservation(snapshot.observation)) return null;
     return snapshot;
   } catch {
     return null;
@@ -51,7 +48,7 @@ export async function updateStationAqi(kv: KVNamespace, scheduledMs: number) {
       if (current) result = { outcome: 'ok' };
     }
   } catch { /* store only the outcome code, never upstream text or URLs */ }
-  const observation = current && (!previous?.observation || current.publishedAt >= previous.observation.publishedAt)
+  const observation = current && (!previous?.observation || Date.parse(current.publishedAt) >= Date.parse(previous.observation.publishedAt))
     ? current : previous?.observation ?? null;
   await kv.put(STATION_AQI_KEY, JSON.stringify({
     observation, lastAttemptAt, lastSuccessAt: current ? lastAttemptAt : previous?.lastSuccessAt ?? null, ...result,

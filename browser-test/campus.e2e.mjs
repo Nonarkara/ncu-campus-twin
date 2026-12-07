@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 const epoch = Date.parse('2026-12-01T02:20:00Z');
 const asOf = new Date('2026-12-01T02:00:00Z').toISOString();
@@ -7,17 +8,30 @@ const hourly = Array.from({ length: 24 }, (_, hour) => {
   const time = new Date(Date.parse(asOf) + (hour + 8) * 3600e3).toISOString().slice(0, 16);
   return { time, hm: time.slice(11), ghi: 1000, temp: 24, precip: 0, prob: 0, gust: 5, uv: 2 };
 });
+const directory = JSON.parse(readFileSync(new URL('../public/data/directory.json', import.meta.url)));
 const bulletin = { now: new Date(epoch).toISOString(), forecastMeta: meta, hourly, items: [], steady: [], slots: [] };
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
+const appErrors = new WeakMap();
 test.beforeEach(async ({ page }) => {
+  const errors = [];
+  appErrors.set(page, errors);
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', entry => {
+    if (entry.type() === 'error' && /same key|unique.*key/i.test(entry.text())) errors.push(entry.text());
+  });
+  await page.route('https://**/*', route => route.abort());
   await page.clock.install({ time: new Date(epoch + 100) });
   await page.route('**/api/live', route => route.fulfill({
     json: { road: { data: [], meta: { source: 'Fixture road', tier: 'unavailable', asOf: null } } },
   }));
-  await page.route('**/api/news', route => route.fulfill({ json: { items: [], meta, stats: {} } }));
+  await page.route('**/api/news', route => route.fulfill({ json: { items: [], meta: { ...meta, tier: 'unavailable', asOf: null } } }));
   await page.route('https://apis.youbike.com.tw/**', route => route.fulfill({ json: [] }));
+});
+
+test.afterEach(async ({ page }) => {
+  expect(appErrors.get(page)).toEqual([]);
 });
 
 test('expires an open Microgrid forecast and keeps the chart and load control', async ({ page }) => {
@@ -117,4 +131,186 @@ test('separates the metric scale and headway labels under enlarged phone text', 
     return boxes.every((bounds, index) => bounds.left >= 0 && (!index || boxes[index - 1].bottom <= bounds.top + 0.5));
   });
   expect(labelsFit).toBe(true);
+});
+
+test('preserves directory records, shared links, and return focus after a retry', async ({ page }) => {
+  await page.route('**/api/today', route => route.fulfill({ json: bulletin }));
+  let malformed = true;
+  await page.route('**/data/directory.json', route => route.fulfill({
+    json: malformed ? { ...directory, categories: [{ key: 'housing', entries: [null] }] } : directory,
+  }));
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Find' }).click();
+  const find = page.getByRole('tabpanel', { name: 'Find' });
+  await expect(find.getByText('Directory unavailable.')).toBeVisible();
+  malformed = false;
+  await find.getByRole('button', { name: 'Retry' }).click();
+  const search = find.getByRole('searchbox');
+  await expect(search).toBeFocused();
+  const officialCount = directory.categories.reduce((sum, category) => sum + category.entries.length, 0);
+  await expect(find.locator('.dir > li')).toHaveCount(officialCount);
+
+  await search.fill('dorm');
+  const row = find.locator('.dir > li').filter({ has: page.getByRole('link', { name: 'Male Dorm #3', exact: true }) });
+  const target = row.getByRole('button', { name: 'Map ›' });
+  await expect(row.getByRole('link').first()).toHaveAttribute('href', 'https://shsd.ncu.edu.tw/Dormitory');
+  await expect(find.getByRole('link', { name: 'Male Dorm #5', exact: true })).toHaveAttribute('href', 'https://shsd.ncu.edu.tw/Dormitory');
+  const button = await target.elementHandle();
+  await target.click();
+  await expect(page.locator('#map-region')).toBeFocused();
+  await page.getByRole('button', { name: 'Back to campus details' }).click();
+  await expect(target).toBeFocused();
+  expect(await target.evaluate((node, original) => node === original, button)).toBe(true);
+  await expect(page.getByRole('complementary', { name: 'Building dossier' })).toBeVisible();
+  await search.fill('nothing matches this');
+  await expect(find.getByText(/No entry matches/)).toBeVisible();
+  await search.fill('');
+  await expect(find.locator('.dir > li')).toHaveCount(officialCount);
+});
+
+const bikeCases = [
+  { name: 'missing', fields: {}, show: false },
+  { name: 'blank', fields: { available_spaces: ' ', empty_spaces: '' }, show: false },
+  { name: 'malformed', fields: { available_spaces: 1, empty_spaces: 40 }, show: false },
+  { name: 'stale', fields: { available_spaces: 0, empty_spaces: 40, updated_at: '2026-12-01 09:20:00' }, show: false },
+  { name: 'future', fields: { available_spaces: 0, empty_spaces: 40, updated_at: '2026-12-01 10:21:00' }, show: false },
+  { name: 'zero and unlocated', fields: { available_spaces: 0, empty_spaces: 40, lat: null, lng: ' ' }, show: true, located: false },
+  { name: 'zero and located', fields: { available_spaces: 0, empty_spaces: 40 }, show: true, located: true },
+];
+
+for (const fixture of bikeCases) {
+  test(`YouBike ${fixture.name} across Today, Move and Twin`, async ({ page }) => {
+    await page.route('**/api/today', route => route.fulfill({ json: bulletin }));
+    await page.route('https://apis.youbike.com.tw/**', route => route.fulfill({ json: [{
+      station_no: '500304001', name_tw: '中央大學圖書館', name_en: 'Library', parking_spaces: 40,
+      lat: '24.96813', lng: '121.19467', updated_at: '2026-12-01 10:19:00', ...fixture.fields,
+    }] }));
+    const requested = page.waitForResponse(/station-yb2/);
+    await page.goto('/');
+    await requested;
+    await expect(page.locator('#map[data-map-ready=true]')).toBeAttached({ timeout: 15000 });
+    await expect(page.getByText('YouBike dock needs rebalancing')).toHaveCount(fixture.show ? 1 : 0);
+    await expect(page.getByText('0 / 40 bikes', { exact: true })).toHaveCount(fixture.show ? 1 : 0);
+    for (const name of ['Move', 'Twin']) {
+      await page.getByRole('tab', { name }).click();
+      await expect(page.getByText('Library 0/40', { exact: true })).toHaveCount(fixture.show ? 1 : 0);
+      const locate = page.getByRole('button', { name: 'Library 0/40', exact: true });
+      await expect(locate).toHaveCount(fixture.located ? 1 : 0);
+      if (fixture.located) {
+        await locate.click();
+        await expect(page.locator('#map-region')).toBeFocused();
+        await page.getByRole('button', { name: 'Back to campus details' }).click();
+        await expect(locate).toBeFocused();
+      }
+    }
+  });
+}
+
+test('keeps publication and collection time distinct in the news list and ticker', async ({ page }) => {
+  const seen = new Date(epoch - 15 * 60e3).toISOString();
+  const article = {
+    id: 'ncu-live', title: 'Published NCU article', url: 'https://www.ncu.edu.tw/',
+    source: 'Fixture News', publishedAt: seen, firstSeenAt: seen, scope: 'ncu', topic: 'campus', lang: 'en',
+  };
+  await page.route('**/api/today', route => route.fulfill({ json: bulletin }));
+  await page.route('**/api/news', route => route.fulfill({ json: {
+    meta: { source: 'Fixture News', tier: 'live', asOf: seen },
+    items: [
+      article,
+      { ...article, id: 'ncu-unknown', title: 'NCU article without a date', publishedAt: null },
+      { ...article, id: 'ncu-future', title: 'Future-dated NCU article', publishedAt: '2026-12-02T00:00:00Z' },
+      { ...article, id: 'ncu-invalid', title: 'Invalid article', topic: 'invalid' },
+    ],
+  } }));
+  await page.goto('/');
+  const wire = page.getByRole('region', { name: 'NCU news wire' });
+  const corpus = page.getByRole('region', { name: 'News corpus and analysis' });
+  await expect(wire.getByRole('link')).toHaveText(article.title);
+  await wire.getByRole('button', { name: 'Next headline' }).click();
+  await expect(wire.getByRole('link')).toHaveText(article.title);
+  await expect(corpus.getByText('1 in 24 h', { exact: false })).toBeVisible();
+  await expect(corpus.getByText('Publication date unknown', { exact: false })).toBeVisible();
+  await expect(corpus.getByRole('link', { name: 'Future-dated NCU article' })).toBeVisible();
+  await expect(corpus.getByRole('link', { name: 'Invalid article' })).toHaveCount(0);
+});
+
+test.describe('Traditional Chinese desktop rail', () => {
+  test.use({ viewport: { width: 1024, height: 768 }, locale: 'zh-TW', isMobile: false, hasTouch: false });
+
+  test('fits the header and headline to their control sizes', async ({ page }) => {
+    await page.route('**/api/today', route => route.fulfill({ json: bulletin }));
+    await page.route('**/api/news', route => route.fulfill({ json: {
+      meta: { source: 'Fixture News', tier: 'live', asOf },
+      items: [{
+        id: 'zh-ncu', title: '中央大學校園消息'.repeat(25), url: 'https://www.ncu.edu.tw/',
+        source: '校園公告', publishedAt: asOf, firstSeenAt: asOf, scope: 'ncu', topic: 'campus', lang: 'zh',
+      }],
+    } }));
+    await page.goto('/');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'zh-Hant');
+    const header = await page.locator('.bar').boundingBox();
+    expect(header.height).toBeLessThanOrEqual(56);
+    const link = page.locator('.tk-link');
+    await expect(link).toBeVisible();
+    const headline = await link.evaluate(node => ({ height: node.clientHeight, ellipsis: node.scrollWidth > node.clientWidth && getComputedStyle(node).textOverflow === 'ellipsis' }));
+    expect(headline.height).toBeGreaterThanOrEqual(24);
+    expect(headline.ellipsis).toBe(true);
+  });
+});
+
+test('keeps small-screen map instruments and departure labels readable at enlarged text', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.route('**/api/today', route => route.fulfill({ json: bulletin }));
+  await page.goto('/');
+  const targetWidths = await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.getBoundingClientRect().width));
+  expect(Math.min(...targetWidths)).toBeGreaterThanOrEqual(32);
+  expect((await page.locator('.bar').boundingBox()).height).toBeLessThanOrEqual(56);
+  await page.getByRole('button', { name: 'Switch to Traditional Chinese' }).click();
+  await page.addStyleTag({ content: ':root { --t-body: 28px; --t-micro: 22px; --t-kpi: 36px; --t-hero: 80px; }' });
+  await page.locator('#lens-tab-twin').click();
+  await expect(page.locator('#map[data-map-ready=true]')).toBeAttached({ timeout: 15000 });
+  const date = page.locator('#lens-panel-twin .hero .nb');
+  await expect(date).toBeVisible();
+  const fits = await date.evaluate(node => {
+    const bounds = node.getBoundingClientRect();
+    return bounds.left >= 0 && bounds.right <= document.documentElement.clientWidth &&
+      document.documentElement.scrollWidth === document.documentElement.clientWidth;
+  });
+  expect(fits).toBe(true);
+
+  const canvas = page.locator('.maplibregl-canvas');
+  const attribution = page.locator('.maplibregl-ctrl-attrib-button');
+  await canvas.focus();
+  await page.keyboard.press('Tab');
+  await expect(attribution).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.mapctl button').first()).toBeFocused();
+  const scale = page.locator('.maplibregl-ctrl-scale');
+  const glyphsFit = await scale.evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const text = range.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    return text.left >= box.left && text.right <= box.right;
+  });
+  expect(glyphsFit).toBe(true);
+  const box = await attribution.boundingBox();
+  expect(box.width).toBeGreaterThanOrEqual(32);
+  expect(box.height).toBeGreaterThanOrEqual(32);
+
+  await page.locator('#lens-tab-move').click();
+  const ticks = page.locator('.headway-axis span');
+  await expect(ticks).toHaveText(['06h', '10h', '14h', '18h', '22h']);
+  const collisions = await ticks.evaluateAll(labels => {
+    const glyphs = labels.map(label => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return range.getBoundingClientRect();
+    });
+    return glyphs.flatMap((a, i) => glyphs.slice(i + 1).flatMap((b, j) =>
+      Math.min(a.right, b.right) > Math.max(a.left, b.left) &&
+      Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top)
+        ? [[labels[i].textContent, labels[i + j + 1].textContent]] : []));
+  });
+  expect(collisions).toEqual([]);
 });

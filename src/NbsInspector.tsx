@@ -63,11 +63,11 @@ export function NbsInspector({
   const next = dataset.items[(idx + 1) % dataset.items.length];
 
   return (
-    <aside className="inspector nbs-insp" aria-label={l === 'en' ? 'NbS field observation' : '自然解方現地紀錄'}>
+    <aside className="inspector nbs-insp" lang={l === 'zh' ? 'zh-Hant' : 'en'} aria-label={l === 'en' ? 'NbS field observation' : '自然解方現地紀錄'}>
       <div className="insp-head">
         <div>
-          <strong>{pick(item.title, l)}</strong>
-          <span className="tag">{pick(CAT_LABEL[item.category], l)}</span>
+          <strong lang={l === 'zh' ? 'zh-Hant' : 'en'}>{pick(item.title, l)}</strong>
+          <span className="tag" lang={l === 'zh' ? 'zh-Hant' : 'en'}>{pick(CAT_LABEL[item.category], l)}</span>
         </div>
         <button className="xbtn" onClick={onClose} aria-label={l === 'en' ? 'Close NbS inspector' : '關閉'}>×</button>
       </div>
@@ -88,7 +88,7 @@ export function NbsInspector({
         {pick(item.locationNote, l)}
         {item.coord && ` · ${item.coord[1].toFixed(5)}°N, ${item.coord[0].toFixed(5)}°E`}
         <br />
-        {dataset.meta.source} · {l === 'en' ? 'observed' : '現地觀測'} · {item.takenAt.slice(0, 16).replace('T', ' ')} TPE
+        {dataset.meta.source} · {l === 'en' ? 'observed' : <span lang="zh-Hant">現地觀測</span>} · {item.takenAt.slice(0, 16).replace('T', ' ')} TPE
       </p>
 
       <div className="insp-foot">

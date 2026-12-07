@@ -1,3 +1,4 @@
+import type { Feature, FeatureCollection } from 'geojson';
 import crosswalk from '../../data/campus-crosswalk.json';
 
 // Spatial geometry & verified OSM campus anchor definitions.
@@ -42,9 +43,9 @@ export interface CampusData {
     fetchedAt: string;
     heights?: { source: string; tier: string; fetchedAt: string; matched_nlsc: number; matched_osm_floors: number; unknown: number };
   };
-  campus: any;
+  campus: Feature;
   buildings: { type: 'FeatureCollection'; features: BuildingFeature[] };
-  context: any;
+  context: FeatureCollection;
   stops: { type: 'FeatureCollection'; features: StopFeature[] };
 }
 

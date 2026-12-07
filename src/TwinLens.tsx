@@ -57,9 +57,11 @@ const CLASS: Record<string, [string, string]> = {
 
 export interface Eco {
   meta: Meta & { fetchedAt?: string };
+  water?: FeatureCollection;
   onCampusWater: { name: string; k: string }[];
   parking: { features: { properties: { k: string; capacity: number | null } }[] };
   bio: { records: number; species: number; byClass: Record<string, number>; datasets: Record<string, number>; years: [number, number]; pinned: number; pinRule: string;
+    pins?: FeatureCollection;
     top: { sci: string; vn: string | null; n: number }[] };
 }
 type Variation = 'higher' | 'lower' | 'other';
@@ -107,10 +109,10 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, v
   return (
     <>
       {ndvi && (
-        <div className="hero">
+        <div className="hero" lang={l === 'zh' ? 'zh-Hant' : 'en'}>
           <b>{ndvi.green_share_now}<small>%</small></b>
           <p>
-            {l === 'en' ? 'of compared cells meet the vegetation threshold, ' : '有效網格達植被門檻，'}
+            {l === 'en' ? 'of compared cells meet the vegetation threshold, ' : <span lang="zh-Hant">有效網格達植被門檻，</span>}
             <span className={delta !== null && delta <= -2 ? 'observed-loss' : ''}>
               {delta !== null && (delta > 0 ? '+' : '')}{delta}{' '}
               {l === 'en'
@@ -184,7 +186,7 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, v
 
       {(main.length > 0 || exits.length > 0 || (live && live.docks.data.length > 0)) && live && (
         <>
-          <h2 className="h">{l === 'en' ? 'Live sensors (click to focus)' : '即時感測（點選定位）'}</h2>
+          <h2 className="h">{l === 'en' ? 'Live sensors' : '即時感測'}</h2>
           <div className="kpi-grid">
             {main.length > 0 && (
               <div className="kpi">
@@ -226,9 +228,11 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, v
                   {live.docks.data.map((d, i) => (
                     <Fragment key={d.id}>
                       {i > 0 && ' · '}
-                      <button className={`inline-jump ${d.bikes <= 2 ? 'act' : ''}`} onClick={e => onFocusCoord?.([d.lon, d.lat], e.currentTarget)}>
-                        {l === 'en' ? DOCK_EN[d.id] ?? d.en : d.zh.replace('中央大學', '')} {d.bikes}/{d.capacity}
-                      </button>
+                      {d.coord ? (
+                        <button className={`inline-jump ${d.bikes <= 2 ? 'act' : ''}`} onClick={e => { if (d.coord) onFocusCoord?.(d.coord, e.currentTarget); }}>
+                          {l === 'en' ? DOCK_EN[d.id] ?? d.en : d.zh.replace('中央大學', '')} {d.bikes}/{d.capacity}
+                        </button>
+                      ) : <span>{l === 'en' ? DOCK_EN[d.id] ?? d.en : d.zh.replace('中央大學', '')} {d.bikes}/{d.capacity}</span>}
                     </Fragment>
                   ))}
                 </div>

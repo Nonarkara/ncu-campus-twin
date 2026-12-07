@@ -10,8 +10,8 @@ An independent campus console for National Central University in Taoyuan. Today 
 
 ```sh
 npm ci
-npm test
-npm run build
+npx playwright install chromium
+npm run check:all
 npm run worker:dev
 ```
 
@@ -22,7 +22,7 @@ Run `npm run dev` for Vite interface development. Build before running the Worke
 ## Data and releases · 資料與版本
 
 - Static outputs are under `public/data/`. The source and cooking notes are in [context.md](context.md) and [DOSSIER.md](DOSSIER.md). Interface tokens are in [STYLE.md](STYLE.md).
-- `npm run deploy` runs tests and builds the static site before deploying to Cloudflare. It publishes the commit hash in `/api/health`. Use a clean, committed tree and verify the hash, map and data after deployment.
+- `npm run check:all` runs unit tests, the build, both Non-Slop gates and the browser suite. Deploy the clean, merged tree with `npm run deploy`, which repeats those checks. Verify the full commit hash in `/api/health`, the assets referenced by the live HTML and the map and feed interactions.
 - If a release regresses, inspect `npx wrangler deployments list` and use `npx wrangler rollback <version-id>` for the last verified Worker version. Recheck the live map and health after rollback.
 - 靜態資料位於 `public/data/`。部署前請先提交變更。部署後確認 `/api/health` 的版本、地圖和資料狀態。
 
@@ -57,12 +57,16 @@ The browser refreshes Today every five minutes while the page is visible. The Wo
 
 ## Operational health · 營運狀態
 
-`/api/health` is healthy when the three scheduled feeds are current: official Zhongli AQI, Freeway 1 detector readings, and news. The road observation timestamp and the Edge fetch's last failure time are independent. A local relay can keep the observation current during an Edge failure. Today and the browser's YouBike request report their own availability in the console.
+`/api/health` is healthy when the three scheduled feeds are current: official Zhongli AQI, Freeway 1 detector readings, and news. Road health reports known and fresh detector counts separately. A local relay can keep observations current during an edge fetch failure. Today and YouBike show their own availability in the console. YouBike availability requires valid counts and observation time. Docks without verified coordinates stay out of the map.
 
-The archived Civil IoT sensor data remains under `var/civiliot/` where available. The catalogue still lists the sensor service, while the exact observations query tested on 2026-12-01 returned HTTP 500. The app keeps its existing time-limited lookup and labels Open-Meteo CAMS as modeled when it supplies the campus PM2.5 row. [Civil IoT catalogue](https://scidm.nchc.org.tw/zh_TW/dataset/moenviot)
+The archived Civil IoT sensor data remains under `var/civiliot/` where available. The catalogue lists the service and the legacy observations query returned HTTP 500 on 2026-12-01. Today labels campus PM2.5 from Open-Meteo CAMS as modeled. [Civil IoT catalogue](https://scidm.nchc.org.tw/zh_TW/dataset/moenviot)
+
+News records keep separate publication and first-seen dates. Explicit publication dates determine recent coverage. Undated stories remain available in the archive. TDX live-bus and CWA warning feeds require verified production credentials and responses before they can be shown.
 
 ## Campus heights and repeat vegetation changes
 
 Only the NLSC measured building heights are extruded. The current snapshot has 80 measured footprints and 29 flat footprints. When OSM supplies only a floor count, it appears as a floor count in the inspector.
 
 In Twin → Repeat change, the field-check list groups edge-adjacent 20 m cells that declined in both Sentinel‑2 comparison passes. The locator centers on a source cell in the group. The area is the approximate footprint of those cells and the source scenes are listed beside the comparison method.
+
+Move draws a 300 m straight-line radius around a mapped stop. The published timetable and source link appear with the stop details.

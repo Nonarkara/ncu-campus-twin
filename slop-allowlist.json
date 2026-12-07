@@ -1,0 +1,10 @@
+[
+  {
+    "pattern": "ST-01",
+    "selector": "body",
+    "reason": "Palette Plate 241 (Pale Lemon Yellow #fbf6e8/#f5eedb, Medici Blue #31585c, Clay #914331, Amber #ffc369/#91420e) is the deliberate house palette",
+    "owner": "Non",
+    "styleAnchor": "STYLE.md#L5-L6",
+    "expires": "2027-12-01"
+  }
+]

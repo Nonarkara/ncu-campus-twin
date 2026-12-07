@@ -4,6 +4,8 @@ import {
   classifyTopic,
   mergeNewsCorpus,
   parseGoogleNewsRss,
+  readNewsItems,
+  isRecentlyPublished,
   summarizeNews,
   toCsv,
   toJsonl,
@@ -84,4 +86,28 @@ describe('topic rules use word boundaries', () => {
     expect(classifyTopic('Teacher training programme opens in Zhongli')).toBe('civic');
     expect(classifyTopic('NCU AI lab wins award')).toBe('research');
   });
+});
+
+it('keeps unknown and future publication out of recent counts and preserves first seen through updates', () => {
+  const seen = '2026-11-22T05:00:00.000Z';
+  const after = '2026-11-22T05:15:00.000Z';
+  const unknown = parseGoogleNewsRss(SAMPLE_RSS.replace('<pubDate>Sun, 22 Nov 2026 04:00:00 GMT</pubDate>', ''), 'ncu', 'zh', seen)[0];
+  const valid = parseGoogleNewsRss(SAMPLE_RSS, 'ncu', 'zh', after)[0];
+  const future = { ...valid, id: 'future', publishedAt: '2026-11-23T05:00:00Z' };
+  expect(unknown).toMatchObject({ publishedAt: null, firstSeenAt: seen });
+  expect(summarizeNews([unknown, future, valid], Date.parse(after)).last24h).toBe(1);
+  expect(isRecentlyPublished(future, Date.parse(after), 86400e3)).toBe(false);
+  expect(mergeNewsCorpus([unknown], [valid])[0]).toMatchObject({ publishedAt: valid.publishedAt, firstSeenAt: seen });
+  expect(mergeNewsCorpus([valid], [unknown])[0]).toMatchObject({ publishedAt: valid.publishedAt, firstSeenAt: seen });
+  expect(toCsv([unknown]).split('\n')[1]).toMatch(/^[^,]+,"","2026-11-22T05:00/);
+  expect(JSON.parse(toJsonl([unknown]))).toMatchObject({ publishedAt: null, firstSeenAt: seen });
+});
+
+it('validates individual saved records and interprets historical collection-time fallbacks', () => {
+  const seen = '2026-11-22T05:00:00.000Z';
+  const rows = parseGoogleNewsRss(SAMPLE_RSS, 'ncu', 'zh', seen);
+  const [known, legacyFallback] = [rows[0], { ...rows[1], publishedAt: '2026-11-22T13:00:00+08:00' }];
+  const items = readNewsItems([null, { id: 'bad' }, { ...known, url: 'invalid' }, { ...known, topic: 'invalid' }, known, legacyFallback], Date.parse(seen), true);
+  expect(items).toEqual([known, { ...legacyFallback, publishedAt: null }]);
+  expect(readNewsItems([legacyFallback], Date.parse(seen))).toEqual([legacyFallback]);
 });

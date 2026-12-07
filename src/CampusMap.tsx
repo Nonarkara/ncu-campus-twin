@@ -1,7 +1,8 @@
 import { useSnapshot } from './useSnapshot';
 import { isSurroundingsSnapshot } from './shared/snapshots';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Layer, Ndvi, VegetationView } from './TwinLens';
+import type { Eco, Layer, Ndvi, VegetationView } from './TwinLens';
+import type { GeoJSON } from 'geojson';
 import { makeWalkers, walkerFeatures, type CampusLayers, type ParkingKind } from './shared/campus-layers';
 import type { Appearance } from './shared/appearance';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
@@ -14,6 +15,7 @@ import {
   type StyleSpecification,
   type ExpressionSpecification,
   type GeoJSONSource,
+  type MapLayerMouseEvent,
 } from 'maplibre-gl';
 import {
   CAMPUS_ANCHORS,
@@ -29,7 +31,7 @@ setWorkerUrl(workerUrl);
 
 export type Lens = 'today' | 'twin' | 'power' | 'move' | 'find';
 export interface TwinData {
-  eco: any;
+  eco: Eco | null;
   campusLayers: CampusLayers | null;
   ndvi: Ndvi | null;
   vegetationView: VegetationView;
@@ -127,6 +129,7 @@ export function CampusMap({
   const map = useRef<MLMap | null>(null);
   const initialAppearance = useRef(appearance);
   const [ready, setReady] = useState(false);
+  const [paintedCampus, setPaintedCampus] = useState<CampusData | null>(null);
   const [startupSlow, setStartupSlow] = useState(false);
   const [mapAttempt, setMapAttempt] = useState(0);
   const surroundings = useSnapshot('/data/surroundings.json', isSurroundingsSnapshot);
@@ -162,7 +165,7 @@ export function CampusMap({
       pitchWithRotate: false,
     });
     m.touchZoomRotate.disableRotation();
-    m.addControl(new ScaleControl({ maxWidth: 90, unit: 'metric' }), 'bottom-left');
+    m.addControl(new ScaleControl({ maxWidth: 168, unit: 'metric' }), 'bottom-right');
     map.current = m;
 
     const startupDeadline = setTimeout(() => setStartupSlow(true), 12000);
@@ -385,10 +388,10 @@ export function CampusMap({
       });
 
       for (const id of ['docks', 'vd', 'bio']) {
-        m.on('mousemove', id, (e: any) => { const f = e.features?.[0]; if (f) setHoverText(JSON.stringify({ kind: id, p: f.properties })); });
+        m.on('mousemove', id, (e: MapLayerMouseEvent) => { const f = e.features?.[0]; if (f) setHoverText(JSON.stringify({ kind: id, p: f.properties })); });
         m.on('mouseleave', id, () => setHoverText(null));
         // touch has no hover: a tap shows the same line
-        m.on('click', id, (e: any) => { const f = e.features?.[0]; if (f) setHoverText(JSON.stringify({ kind: id, p: f.properties })); });
+        m.on('click', id, (e: MapLayerMouseEvent) => { const f = e.features?.[0]; if (f) setHoverText(JSON.stringify({ kind: id, p: f.properties })); });
       }
       for (const id of ['parking-area', 'parking-point', 'parking-label']) {
         const identify = (e: { features?: { properties: unknown }[] }) => {
@@ -400,25 +403,26 @@ export function CampusMap({
       }
       m.on('mouseenter', 'nbs', () => { m.getCanvas().style.cursor = 'pointer'; });
       m.on('mouseleave', 'nbs', () => { m.getCanvas().style.cursor = ''; setHoverText(null); });
-      m.on('mousemove', 'nbs', (e: any) => {
+      m.on('mousemove', 'nbs', (e: MapLayerMouseEvent) => {
         const f = e.features?.[0];
         if (f) setHoverText(JSON.stringify({ kind: 'nbs', p: f.properties }));
       });
-      m.on('click', 'nbs', (e: any) => {
+      m.on('click', 'nbs', (e: MapLayerMouseEvent) => {
         const f = e.features?.[0];
-        if (f?.properties?.id) onSelectNbsRef.current(f.properties.id);
+        if (f?.properties?.id) onSelectNbsRef.current(String(f.properties.id));
       });
       let hovered: string | null = null;
       for (const layerId of ['bld', 'bld-3d']) {
-        m.on('mousemove', layerId, (e: any) => {
+        m.on('mousemove', layerId, (e: MapLayerMouseEvent) => {
           m.getCanvas().style.cursor = 'pointer';
           const f = e.features?.[0];
           if (!f) return;
-          if (hovered && hovered !== f.properties.id) {
+          const fid = String(f.properties?.id ?? '');
+          if (hovered && hovered !== fid) {
             m.setFeatureState({ source: 'bld', id: hovered }, { hover: false });
           }
-          hovered = f.properties.id;
-          m.setFeatureState({ source: 'bld', id: hovered! }, { hover: true });
+          hovered = fid;
+          if (hovered) m.setFeatureState({ source: 'bld', id: hovered }, { hover: true });
           setHoverText(JSON.stringify({ kind: 'bld', p: f.properties }));
         });
         m.on('mouseleave', layerId, () => {
@@ -427,21 +431,21 @@ export function CampusMap({
           hovered = null;
           setHoverText(null);
         });
-        m.on('click', layerId, (e: any) => {
+        m.on('click', layerId, (e: MapLayerMouseEvent) => {
           const f = e.features?.[0];
-          if (f?.properties?.id) onSelectBuildingRef.current(f.properties.id);
+          if (f?.properties?.id) onSelectBuildingRef.current(String(f.properties.id));
         });
       }
 
       m.on('mouseenter', 'stops', () => { m.getCanvas().style.cursor = 'pointer'; });
       m.on('mouseleave', 'stops', () => { m.getCanvas().style.cursor = ''; setHoverText(null); });
-      m.on('mousemove', 'stops', (e: any) => {
+      m.on('mousemove', 'stops', (e: MapLayerMouseEvent) => {
         const f = e.features?.[0];
-        if (f?.properties?.name) setHoverText(JSON.stringify({ kind: 'stop', name: f.properties.name }));
+        if (f?.properties?.name) setHoverText(JSON.stringify({ kind: 'stop', name: String(f.properties.name) }));
       });
-      m.on('click', 'stops', (e: any) => {
+      m.on('click', 'stops', (e: MapLayerMouseEvent) => {
         const f = e.features?.[0];
-        if (f?.properties?.name) onSelectStopRef.current(f.properties.name);
+        if (f?.properties?.name) onSelectStopRef.current(String(f.properties.name));
       });
 
       setReady(true);
@@ -475,6 +479,14 @@ export function CampusMap({
     (m.getSource('campus') as GeoJSONSource | undefined)?.setData(campus.campus);
     (m.getSource('bld') as GeoJSONSource | undefined)?.setData(campus.buildings);
     (m.getSource('stops') as GeoJSONSource | undefined)?.setData(campus.stops);
+    const checkCampus = () => {
+      if (m.isSourceLoaded('bld') && m.queryRenderedFeatures(undefined, { layers: ['bld', 'bld-3d'] }).length) {
+        setPaintedCampus(campus);
+        m.off('render', checkCampus);
+      }
+    };
+    m.on('render', checkCampus);
+    return () => { m.off('render', checkCampus); };
   }, [campus, ready]);
 
   // Update operational overlays, paint styles, radial links, and bus catchments
@@ -604,12 +616,12 @@ export function CampusMap({
   useEffect(() => {
     const m = map.current;
     if (!m || !ready) return;
-    const set = (id: string, d: any) => (m.getSource(id) as GeoJSONSource | undefined)?.setData(d ?? EMPTY_FC);
+    const set = (id: string, d: GeoJSON | undefined) => (m.getSource(id) as GeoJSONSource | undefined)?.setData(d ?? EMPTY_FC);
     set('ndvi', twin.ndvi?.grid);
     set('water', twin.eco?.water);
     set('parking', twin.campusLayers?.parking);
     set('bio', twin.eco?.bio.pins);
-    set('docks', { type: 'FeatureCollection', features: (twin.live?.docks.data ?? []).map(d => ({ type: 'Feature', properties: d, geometry: { type: 'Point', coordinates: [d.lon, d.lat] } })) });
+    set('docks', { type: 'FeatureCollection', features: (twin.live?.docks.data ?? []).flatMap(({ coord, ...d }) => coord ? [{ type: 'Feature', properties: d, geometry: { type: 'Point', coordinates: coord } }] : []) });
     set('vd', { type: 'FeatureCollection', features: (twin.live?.road.data ?? []).map(f => ({ type: 'Feature', properties: { ...f, label: f.label.join(' / ') }, geometry: { type: 'Point', coordinates: [f.lon, f.lat] } })) });
     set('nbs', {
       type: 'FeatureCollection',
@@ -703,14 +715,18 @@ export function CampusMap({
   };
 
   let legend: string;
-  const parsed = hoverText ? JSON.parse(hoverText) : null;
+  const hover = hoverText ? JSON.parse(hoverText) : null;
+  const dock = hover?.kind === 'docks' ? twin.live?.docks.data.find(d => d.id === hover.p.id && d.coord) : undefined;
+  const detector = hover?.kind === 'vd' ? twin.live?.road.data.find(f => f.id === hover.p.id) : undefined;
+  const flowOn = lens === 'twin' && twin.layers.has('flow');
+  const parsed = (hover?.kind === 'docks' && (!flowOn || !dock)) || (hover?.kind === 'vd' && (!flowOn || !detector)) ? null : hover;
   if (parsed && (parsed.kind !== 'parking' || lens === 'twin' && twin.layers.has('parking'))) {
-    if (parsed.kind === 'docks') {
-      const d = parsed.p;
+    if (parsed.kind === 'docks' && dock) {
+      const d = dock;
       legend = `YouBike · ${l === 'en' ? DOCK_EN[d.id] ?? d.en : d.zh} · ${d.bikes} ${l === 'en' ? 'bikes' : '車'} · ${d.free}/${d.capacity} ${l === 'en' ? 'docks free' : '空位'}`;
-    } else if (parsed.kind === 'vd') {
-      const f = parsed.p; const lab = String(f.label).split(' / ');
-      legend = `${l === 'en' ? lab[0] : lab[1]} · ${f.speed ?? '—'} km/h · ${Number(f.vph).toLocaleString('en-US')} ${l === 'en' ? 'veh/h' : '輛/時'} · Freeway Bureau VD`;
+    } else if (parsed.kind === 'vd' && detector) {
+      const f = detector;
+      legend = `${l === 'en' ? f.label[0] : f.label[1]} · ${f.speed ?? '—'} km/h · ${Number(f.vph).toLocaleString('en-US')} ${l === 'en' ? 'veh/h' : '輛/時'} · Freeway Bureau VD`;
     } else if (parsed.kind === 'bio') {
       legend = `${parsed.p.vn && parsed.p.vn !== parsed.p.sp ? parsed.p.vn + ' · ' : ''}${parsed.p.sp} · ${parsed.p.y} · ±${parsed.p.u} m · GBIF`;
     } else if (parsed.kind === 'parking') {
@@ -760,9 +776,10 @@ export function CampusMap({
   }
 
   return (
-    <div className="map" id="map">
+    <div className="map" id="map" lang={l === 'zh' ? 'zh-Hant' : 'en'} data-map-ready={!!campus && ready && paintedCampus === campus}>
+      <div className="map-surface" ref={el} />
       <div className="mapctl">
-        <button aria-pressed={!photo} onClick={() => setPhoto(false)}>{l === 'en' ? 'Plan' : '平面'}</button>
+        <button aria-pressed={!photo} onClick={() => setPhoto(false)}>{l === 'en' ? 'Plan' : <span lang="zh-Hant">平面</span>}</button>
         <button aria-pressed={photo} onClick={() => setPhoto(true)}>{l === 'en' ? 'Photo' : '航照'}</button>
         <button aria-pressed={showLabels} onClick={() => setShowLabels(s => !s)}>{l === 'en' ? 'Labels' : '標註'}</button>
         {showStudents && (
@@ -774,12 +791,12 @@ export function CampusMap({
         )}
         <button onClick={resetView} aria-label={l === 'en' ? 'Reset map view' : '重置地圖視角'}>{l === 'en' ? 'Reset' : '重置'}</button>
       </div>
-      <div className="map-surface" ref={el} />
       <div className="legend">{legend}
         {startupSlow && <div className="feed-notice">
           <span role="status">{l === 'en' ? 'Map is taking longer to load.' : '地圖載入時間較長。'}</span>
           <button onClick={() => {
             setReady(false);
+            setPaintedCampus(null);
             setStartupSlow(false);
             setMapAttempt(n => n + 1);
           }}>{l === 'en' ? 'Retry map' : '重試地圖'}</button>

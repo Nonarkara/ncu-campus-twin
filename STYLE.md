@@ -9,3 +9,12 @@ Register: **Console** (dense, map-led operator surface). Design Read: *a duty of
 - Grid: 400 px panel + map (≥ 60% of desktop width). Phone: one column. Today and Twin lead with a 60% viewport-height map and its key below. Twin controls sit on the map edge. Move keeps departure and stop actions together. Move and Find reveal the map on selection and return focus to the originating control.
 - Controls: text tabs and toggles at 32 px (dense group, MSH ruling).
 - Every number shows source · tier · age. Missing feeds show nothing, never zero.
+
+## Allow
+- rule cream-terracotta: Palette Plate 241 (Pale Lemon Yellow #fbf6e8/#f5eedb + Clay/Red-Orange #914331) is the deliberate house palette (owner: Non, anchor: STYLE.md#L5-L6, expires: 2027-12-01)
+- colour #fbf6e8: Palette Plate 241 light field
+- colour #f5eedb: Palette Plate 241 dark ink
+- colour #914331: Palette Plate 241 clay/red-orange accent
+- font "Jost": house Latin display and body face
+- font "Noto Sans TC": house Traditional Chinese face
+- rule default-font in tools/__fixtures__/slop-fixture.html: intentional negative test fixture for Field Guide Appendix B validation
