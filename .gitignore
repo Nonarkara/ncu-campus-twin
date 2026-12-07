@@ -2,9 +2,11 @@ node_modules
 dist
 .wrangler
 var/
+slop-out/
 .DS_Store
 .dev.vars
 *.tsbuildinfo
+src/shared/build-info.generated.ts
 test-results/
 playwright-report/
 
