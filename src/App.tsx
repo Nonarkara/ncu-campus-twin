@@ -38,7 +38,7 @@ import { HeadwayStrip, HourlyStrip, IslandChart, SolarSeasons, type MetricKey } 
 import { NewsCorpusPanel, NewsTicker } from './NewsWire';
 import { NbsInspector } from './NbsInspector';
 import { fetchFeed } from './shared/fetch-feed';
-import { isCampusSnapshot, isEcoSnapshot, isFloodRiskSnapshot, isNbsSnapshot, isSolarSnapshot, isSolarSeason, isNdviSnapshot, isCampusLayersSnapshot, type SolarSnapshot } from './shared/snapshots';
+import { isCampusSnapshot, isEcoSnapshot, isTerrainWetnessSnapshot, isNbsSnapshot, isSolarSnapshot, isSolarSeason, isNdviSnapshot, isCampusLayersSnapshot, type SolarSnapshot } from './shared/snapshots';
 import { useSnapshot } from './useSnapshot';
 
 function pollFeed<T>(load: (signal: AbortSignal) => Promise<T>, apply: (data: T) => void, fail: () => void) {
@@ -904,10 +904,8 @@ export function App() {
   const [query, setQuery] = useState('');
   const campusLayerSnapshot = useSnapshot('/data/campus-layers.json', isCampusLayersSnapshot, lens === 'twin');
   const ndviSnapshot = useSnapshot('/data/ndvi.json', isNdviSnapshot, lens === 'twin');
-  const floodRiskSnapshot = useSnapshot('/data/flood-risk.json', isFloodRiskSnapshot, lens === 'twin');
   const campusLayers = campusLayerSnapshot.data;
   const ndvi = ndviSnapshot.data;
-  const floodRisk = floodRiskSnapshot.data;
   const [vegetationView, setVegetationView] = useState<VegetationView>('latest');
   const [selectedNbsId, setSelectedNbsId] = useState<string | null>(null);
   const [liveSnapshot, setLive] = useState<Live | null>(null);
@@ -921,6 +919,7 @@ export function App() {
   const [dirStatus, setDirStatus] = useState<'loading' | 'error' | 'retrying'>('loading');
   const [dirAttempt, setDirAttempt] = useState(0);
   const [layers, setLayers] = useState<Set<Layer>>(() => new Set<Layer>(['b3d', 'nbs', 'green', 'water', 'flow']));
+  const terrain = useSnapshot('/data/terrain-wetness.json', isTerrainWetnessSnapshot, lens === 'twin' && layers.has('drainage'));
   const toggleLayer = (k: Layer) => setLayers(prev => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
 
   useEffect(() => {
@@ -978,8 +977,8 @@ export function App() {
     revealInspector();
   };
   const twin = useMemo(
-    () => ({ campusLayers, eco, ndvi, floodRisk, vegetationView, live, nbs, selectedNbsId, onSelectNbs: selectNbs, layers }),
-    [campusLayers, eco, ndvi, floodRisk, vegetationView, live, nbs, selectedNbsId, layers],
+    () => ({ campusLayers, eco, ndvi, terrain, vegetationView, live, nbs, selectedNbsId, onSelectNbs: selectNbs, layers }),
+    [campusLayers, eco, ndvi, terrain, vegetationView, live, nbs, selectedNbsId, layers],
   );
 
   useEffect(() => {
@@ -1164,7 +1163,7 @@ export function App() {
       {lens === 'twin' && (
         <div className="chips" role="group" aria-label={l === 'en' ? 'Map layers' : '圖層'}>
           {LAYERS.map(layer => (
-            <button key={layer.k} aria-pressed={layers.has(layer.k)} onClick={() => toggleLayer(layer.k)}>
+            <button key={layer.k} id={`twin-layer-${layer.k}`} aria-pressed={layers.has(layer.k)} onClick={() => toggleLayer(layer.k)}>
               {pick(layer.t, l)}
             </button>
           ))}
@@ -1311,7 +1310,7 @@ export function App() {
             layerError={campusLayerSnapshot.error}
             onRetryLayers={campusLayerSnapshot.retry}
             ndvi={ndvi}
-            floodRisk={floodRisk}
+            terrain={terrain.data}
             vegetationView={vegetationView}
             onVegetationView={setVegetationView}
             live={live}

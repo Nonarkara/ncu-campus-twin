@@ -76,8 +76,7 @@ const bldQl = `[out:json][timeout:35];
 );
 out body geom;`;
 
-const zhongliBoundaryData = JSON.parse(await readFile(join(ROOT, 'data/zhongli-boundary.json'), 'utf8'));
-const zhongliBoundary = zhongliBoundaryData.features;
+const zhongliBoundary = JSON.parse(await readFile(join(ROOT, 'data/zhongli-boundary.json'), 'utf8'));
 
 console.log('Querying Overpass for wider Zhongli / Freeway 1 roads & waterways...');
 const roadsData = await queryOverpass(roadsQl);
@@ -156,13 +155,13 @@ const out = {
     waters: waters.length,
     contextBuildings: ctxBuildings.length,
     campusLabels: campusLabels.length,
-    zhongliBoundary: zhongliBoundary.length,
+    zhongliBoundary: zhongliBoundary.features.length,
   },
   roads: { type: 'FeatureCollection', features: roads },
   waters: { type: 'FeatureCollection', features: waters },
   buildings: { type: 'FeatureCollection', features: ctxBuildings },
   labels: { type: 'FeatureCollection', features: campusLabels },
-  zhongli: { type: 'FeatureCollection', features: zhongliBoundary },
+  zhongli: zhongliBoundary,
 };
 
 await writeFile(join(ROOT, 'public/data/surroundings.json'), JSON.stringify(out));

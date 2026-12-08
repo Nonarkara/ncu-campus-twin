@@ -314,3 +314,42 @@ test('keeps small-screen map instruments and departure labels readable at enlarg
   });
   expect(collisions).toEqual([]);
 });
+
+test('fits the sourced district and returns to campus when the overlay closes', async ({ page }) => {
+  await page.route('**/api/today', route => route.fulfill({ json: bulletin }));
+  await page.goto('/');
+  await expect(page.locator('#map[data-map-ready=true]')).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('tab', { name: 'Twin' }).click();
+  const district = page.getByRole('button', { name: 'District', exact: true });
+  const scale = page.locator('.maplibregl-ctrl-scale');
+  await expect(scale).toHaveText(/\s+m$/);
+  await district.click();
+  await expect(district).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('link', { name: 'OSM district boundary' })).toHaveAttribute('href', 'https://www.openstreetmap.org/relation/1526714');
+  await expect(scale).toHaveText(/\s+km$/);
+  await district.click();
+  await expect(page.getByRole('link', { name: 'OSM district boundary' })).toHaveCount(0);
+  await expect(scale).toHaveText(/\s+m$/);
+  await expect(district).toBeFocused();
+});
+
+test('loads wetness on demand and retries an invalid model snapshot', async ({ page }) => {
+  await page.route('**/api/today', route => route.fulfill({ json: bulletin }));
+  let requests = 0;
+  await page.route('**/data/terrain-wetness.json', route => ++requests === 1
+    ? route.fulfill({ json: { meta: { tier: 'live' } } }) : route.continue());
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Twin' }).click();
+  const toggle = page.getByRole('button', { name: 'Terrain wetness', exact: true });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  expect(requests).toBe(0);
+  await toggle.click();
+  await expect(page.getByText('Terrain wetness unavailable.')).toBeVisible();
+  await page.getByRole('button', { name: 'Retry terrain' }).click();
+  await expect(page.getByRole('link', { name: 'Method and credits' })).toBeVisible();
+  await expect(toggle).toBeFocused();
+  await expect(page.getByText('modeled cells near campus', { exact: false })).toBeVisible();
+  expect(requests).toBe(2);
+  await toggle.click();
+  await expect(page.getByRole('link', { name: 'Method and credits' })).toHaveCount(0);
+});

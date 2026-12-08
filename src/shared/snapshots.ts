@@ -3,7 +3,7 @@ import type { NbsDataset } from '../NbsInspector';
 import type { Eco, Ndvi } from '../TwinLens';
 import type { CampusLayers } from './campus-layers';
 import type { CampusData } from './campus';
-import type { FeatureCollection, Point } from 'geojson';
+import type { FeatureCollection, MultiPolygon, Point, Polygon } from 'geojson';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -96,36 +96,86 @@ export interface SurroundingsSnapshot {
   roads: FeatureCollection;
   waters: FeatureCollection;
   labels: FeatureCollection;
-  zhongli?: FeatureCollection;
+  zhongli?: unknown;
 }
 
 export function isSurroundingsSnapshot(data: unknown): data is SurroundingsSnapshot {
-  return record(data) &&
-    [data.buildings, data.roads, data.waters, data.labels].every(collection => features(collection)) &&
-    (data.zhongli === undefined || features(data.zhongli));
+  return record(data) && [data.buildings, data.roads, data.waters, data.labels].every(collection => features(collection));
 }
 
-export interface FloodRiskSnapshot {
+export interface ZhongliBoundary extends FeatureCollection<Polygon | MultiPolygon> {
+  bbox: [number, number, number, number];
+  meta: { source: 'OpenStreetMap'; sourceUrl: string; asOf: string; version: number };
+}
+
+const extent = (value: unknown): value is [number, number, number, number] =>
+  Array.isArray(value) && value.length === 4 && value.every(finite) &&
+  value[0] < value[2] && value[1] < value[3] && position(value.slice(0, 2)) && position(value.slice(2));
+
+const inExtent = (coord: number[], box: [number, number, number, number]) =>
+  coord[0] >= box[0] && coord[0] <= box[2] && coord[1] >= box[1] && coord[1] <= box[3];
+
+const closedRing = (ring: unknown, box: [number, number, number, number]) =>
+  Array.isArray(ring) && ring.length >= 4 && ring.every(pt => position(pt) && inExtent(pt, box)) &&
+  ring[0][0] === ring.at(-1)[0] && ring[0][1] === ring.at(-1)[1];
+
+export function isZhongliBoundary(data: unknown): data is ZhongliBoundary {
+  if (!record(data) || !extent(data.bbox) || !record(data.meta) ||
+    data.meta.source !== 'OpenStreetMap' || data.meta.sourceUrl !== 'https://www.openstreetmap.org/relation/1526714' ||
+    !Number.isInteger(data.meta.version) || !text(data.meta.asOf) || !Number.isFinite(Date.parse(data.meta.asOf)) ||
+    !Array.isArray(data.features) || data.features.length !== 1) return false;
+  const box = data.bbox;
+  return features(data, f => {
+    if (!record(f.geometry) || !record(f.properties) || f.properties.osm_id !== 1526714) return false;
+    const polygons = f.geometry.type === 'Polygon' ? [f.geometry.coordinates]
+      : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : null;
+    return Array.isArray(polygons) && polygons.length > 0 && polygons.every(poly =>
+      Array.isArray(poly) && poly.length > 0 && poly.every(ring => closedRing(ring, box)));
+  });
+}
+
+export interface TerrainWetnessSnapshot {
   meta: {
     source: string;
+    sourceUrl: string;
+    checksum: string;
     tier: 'modeled';
     asOf: string;
-    fetchedAt: string;
-    resolutionM: number;
-    caveat: string;
+    resolutionM: 30;
+    stepM: [number, number];
+    analysisBounds: [number, number, number, number];
+    displayBounds: [number, number, number, number];
   };
-  summary: { cells: number; mean: number; max: number; high: number; medium: number; low: number };
-  grid: FeatureCollection<Point, { e: number; s: number; twi: number; r: number }>;
+  summary: { cells: number; omitted: number; min: number; max: number };
+  grid: FeatureCollection<Point, { e: number; s: number; twi: number }>;
 }
 
-export function isFloodRiskSnapshot(data: unknown): data is FloodRiskSnapshot {
+export function isTerrainWetnessSnapshot(data: unknown): data is TerrainWetnessSnapshot {
   if (!record(data) || !record(data.meta) || data.meta.tier !== 'modeled' || !source(data.meta) ||
-    !text(data.meta.asOf) || !text(data.meta.fetchedAt) || !finite(data.meta.resolutionM) || !text(data.meta.caveat)) return false;
-  if (!record(data.summary) || ![data.summary.cells, data.summary.mean, data.summary.max, data.summary.high, data.summary.medium, data.summary.low].every(finite)) return false;
-  return features(data.grid, f => record(f.properties) && [f.properties.e, f.properties.s, f.properties.twi, f.properties.r].every(finite) &&
-    record(f.geometry) && f.geometry.type === 'Point' && position(f.geometry.coordinates));
+    !text(data.meta.asOf) || !/^\d{4}-\d{2}-\d{2}$/.test(data.meta.asOf) ||
+    new Date(data.meta.asOf).toJSON()?.slice(0, 10) !== data.meta.asOf ||
+    !text(data.meta.sourceUrl) || !data.meta.sourceUrl.startsWith('https://copernicus-dem-30m.s3.amazonaws.com/') ||
+    !text(data.meta.checksum) || !/^[a-f0-9]{64}$/.test(data.meta.checksum) || data.meta.resolutionM !== 30 ||
+    !pair(data.meta.stepM, v => finite(v) && v > 0) || !extent(data.meta.analysisBounds) || !extent(data.meta.displayBounds) ||
+    !record(data.summary) || !finite(data.summary.cells) || !Number.isInteger(data.summary.cells) || data.summary.cells <= 0 ||
+    !finite(data.summary.omitted) || !Number.isInteger(data.summary.omitted) || data.summary.omitted < 0 ||
+    !finite(data.summary.min) || !finite(data.summary.max)) return false;
+  const box = data.meta.displayBounds;
+  const seen = new Set<string>();
+  let min = Infinity, max = -Infinity;
+  const valid = features(data.grid, f => {
+    if (!record(f.properties) || !finite(f.properties.e) || !finite(f.properties.s) || f.properties.s < 0 || f.properties.s >= 90 ||
+      !finite(f.properties.twi) || !record(f.geometry) || f.geometry.type !== 'Point' ||
+      !Array.isArray(f.geometry.coordinates) || !position(f.geometry.coordinates) || !inExtent(f.geometry.coordinates, box)) return false;
+    const key = f.geometry.coordinates.slice(0, 2).join(',');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    min = Math.min(min, f.properties.twi);
+    max = Math.max(max, f.properties.twi);
+    return true;
+  });
+  return valid && seen.size === data.summary.cells && min === data.summary.min && max === data.summary.max && min < max;
 }
-
 
 export function isNdviSnapshot(data: unknown): data is Ndvi {
   if (!record(data) || !source(data.meta) || !text(data.meta.asOf) || !Array.isArray(data.meta.scenes) ||

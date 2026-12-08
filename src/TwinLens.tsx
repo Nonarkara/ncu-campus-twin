@@ -8,19 +8,20 @@ import type { Live } from './shared/live';
 import { SLOW_KMH, DOCK_EN } from './shared/live';
 import type { CampusData } from './shared/campus';
 import type { Directory } from './shared/directory';
-import type { FloodRiskSnapshot } from './shared/snapshots';
+import type { TerrainWetnessSnapshot } from './shared/snapshots';
 import { NbsGallery, type NbsDataset } from './NbsInspector';
 
 import type { FeatureCollection, Polygon } from 'geojson';
 
 type L = 'en' | 'zh';
-export type Layer = 'green' | 'water' | 'drainage' | 'bio' | 'flow' | 'b3d' | 'nbs' | 'students' | 'parking';
+export type Layer = 'green' | 'water' | 'drainage' | 'district' | 'bio' | 'flow' | 'b3d' | 'nbs' | 'students' | 'parking';
 export const LAYERS: { k: Layer; t: [string, string] }[] = [
   { k: 'b3d', t: ['3D', '立體'] },
   { k: 'nbs', t: ['NbS', '自然解方'] },
   { k: 'green', t: ['Green', '綠覆'] },
   { k: 'water', t: ['Water', '水系'] },
-  { k: 'drainage', t: ['Drainage · model', '地形匯流・模式'] },
+  { k: 'drainage', t: ['Terrain wetness', '地形濕度'] },
+  { k: 'district', t: ['District', '行政區界'] },
   { k: 'flow', t: ['Flow', '交通'] },
   { k: 'bio', t: ['Wildlife', '物種'] },
   { k: 'students', t: ['Students · sim', '學生・模擬'] },
@@ -80,9 +81,9 @@ export interface Ndvi {
   grid: FeatureCollection<Polygon, { v: number; p: number; d: number; shift?: Variation; repeated?: Variation | null }>;
 }
 
-export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, floodRisk, vegetationView, onVegetationView, live, campus, dir, nbs, selectedNbsId, onSelectNbs, layers, onFocusCoord, onShowMap, l }: {
+export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, terrain, vegetationView, onVegetationView, live, campus, dir, nbs, selectedNbsId, onSelectNbs, layers, onFocusCoord, onShowMap, l }: {
   campusLayers: CampusLayers | null; layerError: boolean; onRetryLayers: () => void;
-  eco: Eco | null; ndvi: Ndvi | null; floodRisk: FloodRiskSnapshot | null; vegetationView: VegetationView; onVegetationView: (view: VegetationView) => void;
+  eco: Eco | null; ndvi: Ndvi | null; terrain: TerrainWetnessSnapshot | null; vegetationView: VegetationView; onVegetationView: (view: VegetationView) => void;
   live: Live | null; campus: CampusData | null; dir: Directory | null;
   nbs: NbsDataset | null; selectedNbsId: string | null; onSelectNbs: (id: string) => void;
   layers: Set<Layer>; onFocusCoord?: (coord: [number, number], trigger?: HTMLButtonElement) => void; onShowMap: (trigger: HTMLButtonElement) => void; l: L;
@@ -265,14 +266,14 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, f
             </dd>
           </div>
         )}
-        {floodRisk && (
+        {layers.has('drainage') && terrain && (
           <div>
-            <dt>{l === 'en' ? 'Drainage proxy' : '地形匯流指標'}</dt>
+            <dt>{l === 'en' ? 'Terrain wetness' : '地形濕度'}</dt>
             <dd>
-              <b>{floodRisk.summary.high}</b> {l === 'en' ? 'high' : '高'} · <b>{floodRisk.summary.medium}</b> {l === 'en' ? 'med' : '中'} / {n0(floodRisk.summary.cells)} {l === 'en' ? '30 m cells' : '格（30 m）'}
+              <b>{n0(terrain.summary.cells)}</b> {l === 'en' ? 'modeled cells near campus' : '格校園周邊模式網格'}
               <small>
-                <M m={{ source: floodRisk.meta.source, tier: floodRisk.meta.tier, asOf: floodRisk.meta.asOf }} l={l} /> ·{' '}
-                {l === 'en' ? 'TWI convergence proxy only (no storm-drain model)' : <span lang="zh-Hant">僅地形濕度代理指標（無排水管網模式）</span>}
+                {terrain.meta.source} · {l === 'en' ? 'modeled on' : '模式處理'} {terrain.meta.asOf} ·{' '}
+                {l === 'en' ? '30 m nominal spacing · higher index indicates stronger terrain convergence' : '標稱網格 30 公尺・指數越高代表地形匯流傾向越強'}
               </small>
             </dd>
           </div>
