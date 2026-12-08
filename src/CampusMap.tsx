@@ -816,7 +816,7 @@ export function CampusMap({
   } else if (lens === 'find') {
     legend = l === 'en' ? 'Tap “Map ›” in the directory to locate a building · dashed = OSM boundary' : '點名錄中的「地圖 ›」定位建物 · 虛線 = OSM 校界';
   } else if (districtBounds) {
-    legend = l === 'en' ? 'Dashed ochre · Zhongli District · map detail near campus' : '土黃色虛線為中壢區界・校園周邊提供詳細圖資';
+    legend = l === 'en' ? 'Zhongli District · dashed ochre · local detail' : '土黃虛線：中壢區界・校園周邊詳圖';
   } else if (lens === 'twin') {
     const overlay = twin.layers.has('green') && twin.ndvi;
     legend = overlay
@@ -870,13 +870,13 @@ export function CampusMap({
             {twin.campusLayers && ` · ${twin.campusLayers.meta.asOf}`}</span>
         )}
         {districtOn && (boundary
-          ? <span className="layer-key"><a href={boundary.meta.sourceUrl} target="_blank" rel="noreferrer">{l === 'en' ? 'OSM district boundary' : 'OSM 中壢區界'}</a> · {boundary.meta.asOf.slice(0, 10)}</span>
+          ? <span>{' · '}<a className="map-key-source" href={boundary.meta.sourceUrl} target="_blank" rel="noreferrer">{l === 'en' ? 'OSM district boundary' : 'OSM 中壢區界'}</a> · <time className="nb" dateTime={boundary.meta.asOf}>{boundary.meta.asOf.slice(0, 10)}</time></span>
           : <span className="layer-key" role="status">{surroundings.data || surroundings.error
             ? (l === 'en' ? 'District boundary unavailable.' : '行政區界暫無資料。')
             : (l === 'en' ? 'Loading district boundary…' : '正在載入行政區界…')}</span>)}
         {terrainOn && (terrain
-          ? <span className="layer-key">{l === 'en' ? 'Stronger teal = higher modeled wetness. Terrain only.' : '青色越明顯，地形濕度指數越高。僅依地形推算。'}{' '}
-              <a href="/data/terrain-wetness-notice.txt" target="_blank" rel="noreferrer">{l === 'en' ? 'Method and credits' : '方法與來源'}</a></span>
+          ? <span className="layer-key">{l === 'en' ? 'Teal dots · stronger color = higher modeled wetness.' : '青色圓點越明顯，地形濕度模式值越高。'}{' '}
+              <a className="map-key-source" href="/data/terrain-wetness-notice.txt" target="_blank" rel="noreferrer">{l === 'en' ? 'Method and credits' : '方法與來源'}</a></span>
           : <span className="feed-notice"><span role="status">{twin.terrain.error
             ? (l === 'en' ? 'Terrain wetness unavailable.' : '地形濕度暫無資料。')
             : (l === 'en' ? 'Loading terrain wetness…' : '正在載入地形濕度…')}</span>

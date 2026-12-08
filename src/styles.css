@@ -392,8 +392,8 @@ details.cat[open] summary::after { content: '⌄'; }
   .legend { grid-area: 2 / 1; align-self: center; }
 }
 .layer-key { display: block; margin-top: 2px; }
-.layer-key a { display: inline-flex; align-items: center; min-height: 24px; color: inherit; }
-@media (pointer: coarse) { .layer-key a { min-height: 32px; } }
+.map-key-source { display: inline-flex; align-items: center; min-height: 24px; color: inherit; }
+@media (pointer: coarse) { .map-key-source { min-height: 32px; } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
