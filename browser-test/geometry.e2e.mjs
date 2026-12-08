@@ -6,10 +6,10 @@ const lenses = ['today', 'twin', 'move', 'power', 'find'];
 const noReading = { source: 'Fixture', tier: 'unavailable', asOf: null };
 test.setTimeout(60_000);
 
-async function openCampus(page) {
+async function openCampus(page, news = { items: [], meta: noReading }) {
   await page.route('**/api/today', route => route.fulfill({ status: 503 }));
   await page.route('**/api/live', route => route.fulfill({ json: { road: { data: [], meta: noReading } } }));
-  await page.route('**/api/news', route => route.fulfill({ json: { items: [], meta: noReading, stats: {} } }));
+  await page.route('**/api/news', route => route.fulfill({ json: news }));
   await page.route('https://apis.youbike.com.tw/**', route => route.fulfill({ json: [] }));
   await page.route('https://tiles.openfreemap.org/**/*.pbf', route => route.fulfill({ contentType: 'application/x-protobuf', body: '' }));
   await page.goto('/');
@@ -79,5 +79,25 @@ test.describe('Traditional Chinese phone at enlarged text', () => {
     await checkMap(page, false);
     await checkWidth(page);
     await expect(page.locator('#map-region')).toBeFocused();
+  });
+});
+
+test.describe('1024 px desktop Twin with news', () => {
+  test.use({ viewport: { width: 1024, height: 768 }, locale: 'en-US' });
+  test('keeps canvas space when the two sourced overlays and ticker are visible', async ({ page }) => {
+    const now = new Date().toISOString();
+    await openCampus(page, {
+      meta: { source: 'Fixture News', tier: 'live', asOf: now },
+      items: [{ id: 'campus-article', scope: 'ncu', topic: 'campus', lang: 'en', source: 'Fixture News',
+        title: 'Published campus news', url: 'https://www.ncu.edu.tw/', firstSeenAt: now, publishedAt: now }],
+    });
+    await page.locator('#lens-tab-twin').click();
+    await expect(page.getByRole('region', { name: 'NCU news wire' })).toBeVisible();
+    await page.getByRole('button', { name: 'Terrain wetness', exact: true }).click();
+    await page.getByRole('button', { name: 'District', exact: true }).click();
+    await expect(page.getByRole('link', { name: 'Method and credits' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'OSM district boundary' })).toBeVisible();
+    await checkMap(page, true);
+    await checkWidth(page);
   });
 });

@@ -70,3 +70,30 @@ Only the NLSC measured building heights are extruded. The current snapshot has 8
 In Twin → Repeat change, the field-check list groups edge-adjacent 20 m cells that declined in both Sentinel‑2 comparison passes. The locator centers on a source cell in the group. The area is the approximate footprint of those cells and the source scenes are listed beside the comparison method.
 
 Move draws a 300 m straight-line radius around a mapped stop. The published timetable and source link appear with the stop details.
+
+## District boundary and terrain wetness
+
+In Twin, **District** fits the full Zhongli boundary from OpenStreetMap relation
+1526714. The campus-oriented street and building detail is local. Closing
+District returns the camera to the campus view. The source date beside the
+boundary refers to the relation version.
+
+**Terrain wetness** shows the static topographic wetness index for Copernicus
+GLO-30 surface samples around campus. Stronger teal marks higher values within
+the displayed grid. Flat cells, sinks and cells with uncertain inflow from the
+analysis edge are omitted. The overlay describes terrain and does not predict
+flood depth, drainage capacity or route safety. [Method and source credits](public/data/terrain-wetness-notice.txt)
+
+To reproduce the two assets from the reviewed source inputs:
+
+```sh
+curl -fL https://api.openstreetmap.org/api/0.6/relation/1526714/full.json -o /tmp/zhongli.json
+node pipeline/zhongli-boundary.mjs /tmp/zhongli.json
+npm run surroundings
+curl -fL https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N24_00_E121_00_DEM/Copernicus_DSM_COG_10_N24_00_E121_00_DEM.tif -o /tmp/ncu-glo30.tif
+node pipeline/terrain-wetness.mjs /tmp/ncu-glo30.tif 2026-12-08
+```
+
+The terrain cook checks the reviewed tile hash and GeoTIFF sample registration.
+Use the actual processing date for a newly produced snapshot. The two layers
+credit OpenStreetMap contributors and the Copernicus WorldDEM-30 providers.

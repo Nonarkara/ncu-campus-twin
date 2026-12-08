@@ -1,0 +1,29 @@
+NCU Campus Twin · Terrain wetness / 地形濕度
+
+A static topographic wetness index for the grid around campus. Steepest of eight
+downhill directions routes each raster cell into one lower neighbor. Upstream
+cells are accumulated in high-to-low elevation order. The index is the natural
+log of estimated specific contributing area divided by downslope grade.
+The nominal 30 m surface grid measures about 28.0 × 30.8 m here. The dots mark
+source samples. The strongest teal dots have the highest index in the displayed grid.
+
+The computation uses a bounded window. Flat cells, sinks and cells that may
+receive inflow across the analysis edge are omitted. Buildings and vegetation
+may influence the surface elevation. The layer does not use rainfall, soil,
+sewers, measured depth or a hydraulic model. Use it for terrain comparison.
+It gives no flood warning, inundation depth or route safety information.
+
+此圖為校園周邊靜態地形濕度指數。以八鄰域最陡下坡方向計算上游貢獻面積，
+再以單位等高線寬度的貢獻面積除以下坡坡度並取自然對數。網格標稱 30 公尺。
+平坦、無下坡出口或可能受分析邊界外匯流影響的樣點不顯示。地表高程可能包含
+建物和植被。本圖僅反映地形，不包含雨量、土壤、下水道或水力模式，無法提供
+洪水警報、淹水深度或通行安全資訊。
+
+Source and credit
+
+Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+依法或受委託負責哥白尼計畫的組織，對任何使用 Copernicus WorldDEM-30 的情形皆不承擔責任。
+
+Source tile: Copernicus_DSM_COG_10_N24_00_E121_00_DEM
+Licence: https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf
+Method reference: https://hydrology.usu.edu/taudem/taudem5/help53/TopographicWetnessIndex.html
