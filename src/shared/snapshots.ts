@@ -3,7 +3,7 @@ import type { NbsDataset } from '../NbsInspector';
 import type { Eco, Ndvi } from '../TwinLens';
 import type { CampusLayers } from './campus-layers';
 import type { CampusData } from './campus';
-import type { FeatureCollection } from 'geojson';
+import type { FeatureCollection, Point } from 'geojson';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -92,11 +92,38 @@ export function isNbsSnapshot(data: unknown): data is NbsDataset {
 }
 
 export interface SurroundingsSnapshot {
-  buildings: FeatureCollection; roads: FeatureCollection; waters: FeatureCollection; labels: FeatureCollection;
+  buildings: FeatureCollection;
+  roads: FeatureCollection;
+  waters: FeatureCollection;
+  labels: FeatureCollection;
+  zhongli?: FeatureCollection;
 }
 
 export function isSurroundingsSnapshot(data: unknown): data is SurroundingsSnapshot {
-  return record(data) && [data.buildings, data.roads, data.waters, data.labels].every(collection => features(collection));
+  return record(data) &&
+    [data.buildings, data.roads, data.waters, data.labels].every(collection => features(collection)) &&
+    (data.zhongli === undefined || features(data.zhongli));
+}
+
+export interface FloodRiskSnapshot {
+  meta: {
+    source: string;
+    tier: 'modeled';
+    asOf: string;
+    fetchedAt: string;
+    resolutionM: number;
+    caveat: string;
+  };
+  summary: { cells: number; mean: number; max: number; high: number; medium: number; low: number };
+  grid: FeatureCollection<Point, { e: number; s: number; twi: number; r: number }>;
+}
+
+export function isFloodRiskSnapshot(data: unknown): data is FloodRiskSnapshot {
+  if (!record(data) || !record(data.meta) || data.meta.tier !== 'modeled' || !source(data.meta) ||
+    !text(data.meta.asOf) || !text(data.meta.fetchedAt) || !finite(data.meta.resolutionM) || !text(data.meta.caveat)) return false;
+  if (!record(data.summary) || ![data.summary.cells, data.summary.mean, data.summary.max, data.summary.high, data.summary.medium, data.summary.low].every(finite)) return false;
+  return features(data.grid, f => record(f.properties) && [f.properties.e, f.properties.s, f.properties.twi, f.properties.r].every(finite) &&
+    record(f.geometry) && f.geometry.type === 'Point' && position(f.geometry.coordinates));
 }
 
 

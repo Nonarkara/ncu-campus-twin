@@ -1,5 +1,5 @@
 import { useSnapshot } from './useSnapshot';
-import { isSurroundingsSnapshot } from './shared/snapshots';
+import { isSurroundingsSnapshot, type FloodRiskSnapshot } from './shared/snapshots';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Eco, Layer, Ndvi, VegetationView } from './TwinLens';
 import type { GeoJSON } from 'geojson';
@@ -34,6 +34,7 @@ export interface TwinData {
   eco: Eco | null;
   campusLayers: CampusLayers | null;
   ndvi: Ndvi | null;
+  floodRisk: FloodRiskSnapshot | null;
   vegetationView: VegetationView;
   live: import('./shared/live').Live | null;
   nbs: import('./NbsInspector').NbsDataset | null;
@@ -176,6 +177,7 @@ export function CampusMap({
       m.addSource('sur-bld', { type: 'geojson', data: EMPTY_FC });
       m.addSource('sur-roads', { type: 'geojson', data: EMPTY_FC });
       m.addSource('sur-waters', { type: 'geojson', data: EMPTY_FC });
+      m.addSource('sur-zhongli', { type: 'geojson', data: EMPTY_FC });
       m.addSource('bld-labels', { type: 'geojson', data: EMPTY_FC });
       m.addSource('campus', { type: 'geojson', data: EMPTY_FC, attribution: '© OpenStreetMap contributors' });
       m.addSource('bld', { type: 'geojson', data: EMPTY_FC, promoteId: 'id' });
@@ -185,6 +187,8 @@ export function CampusMap({
       m.addSource('catchment', { type: 'geojson', data: EMPTY_FC });
 
       // Wider Zhongli / Freeway 1 urban fabric (surrounding buildings, waterways, arterial hierarchy)
+      m.addLayer({ id: 'sur-zhongli', type: 'line', source: 'sur-zhongli', maxzoom: 16,
+        paint: { 'line-color': isabella(0.55), 'line-width': 1.25, 'line-dasharray': [6, 4] } });
       m.addLayer({ id: 'sur-waters', type: 'line', source: 'sur-waters', paint: { 'line-color': medici(0.62), 'line-width': ['match', ['get', 'k'], 'river', 2.5, 'canal', 1.5, 1] } });
       m.addLayer({ id: 'sur-bld', type: 'fill', source: 'sur-bld', paint: { 'fill-color': isabella(0.15) } });
       m.addLayer({ id: 'sur-bld-line', type: 'line', source: 'sur-bld', paint: { 'line-color': isabella(0.25), 'line-width': 0.5 } });
@@ -234,7 +238,7 @@ export function CampusMap({
       });
 
       // Twin lens: Sentinel-2 NDVI grid, water network, wildlife pins, live docks, detectors, and NbS field dots
-      for (const id of ['ndvi', 'water', 'bio', 'docks', 'vd', 'nbs', 'students', 'parking']) m.addSource(id, { type: 'geojson', data: EMPTY_FC });
+      for (const id of ['ndvi', 'drainage', 'water', 'bio', 'docks', 'vd', 'nbs', 'students', 'parking']) m.addSource(id, { type: 'geojson', data: EMPTY_FC });
       m.addLayer({ id: 'ndvi', type: 'fill', source: 'ndvi', layout: { visibility: 'none' }, paint: {
         'fill-color': ndviPaint('latest'), 'fill-antialias': false } });
       m.addLayer({ id: 'water-area', type: 'fill', source: 'water', filter: ['==', ['geometry-type'], 'Polygon'], layout: { visibility: 'none' },
@@ -297,6 +301,12 @@ export function CampusMap({
         paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 3, 19, 1.7],
           'circle-color': INK, 'circle-stroke-color': GROUND, 'circle-stroke-width': 1 },
       });
+      m.addLayer({ id: 'drainage', type: 'circle', source: 'drainage', layout: { visibility: 'none' },
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 3, 17, 7],
+          'circle-color': ['interpolate', ['linear'], ['get', 'r'], 0.15, medici(0.18), 0.35, medici(0.45), 0.6, medici(0.82), 0.8, AMBER],
+          'circle-opacity': 0.78,
+        } });
       m.addLayer({ id: 'bio', type: 'circle', source: 'bio', layout: { visibility: 'none' },
         paint: { 'circle-radius': 3.5, 'circle-color': GROUND, 'circle-stroke-color': ink(0.9), 'circle-stroke-width': 1.5 } });
       m.addLayer({ id: 'docks', type: 'circle', source: 'docks', layout: { visibility: 'none' },
@@ -387,7 +397,7 @@ export function CampusMap({
         },
       });
 
-      for (const id of ['docks', 'vd', 'bio']) {
+      for (const id of ['docks', 'vd', 'bio', 'drainage']) {
         m.on('mousemove', id, (e: MapLayerMouseEvent) => { const f = e.features?.[0]; if (f) setHoverText(JSON.stringify({ kind: id, p: f.properties })); });
         m.on('mouseleave', id, () => setHoverText(null));
         // touch has no hover: a tap shows the same line
@@ -464,6 +474,7 @@ export function CampusMap({
     m.getSource<GeoJSONSource>('sur-bld')?.setData(data.buildings);
     m.getSource<GeoJSONSource>('sur-roads')?.setData(data.roads);
     m.getSource<GeoJSONSource>('sur-waters')?.setData(data.waters);
+    m.getSource<GeoJSONSource>('sur-zhongli')?.setData(data.zhongli ?? EMPTY_FC);
     m.getSource<GeoJSONSource>('bld-labels')?.setData(data.labels);
   }, [ready, surroundings.data]);
 
@@ -618,6 +629,7 @@ export function CampusMap({
     if (!m || !ready) return;
     const set = (id: string, d: GeoJSON | undefined) => (m.getSource(id) as GeoJSONSource | undefined)?.setData(d ?? EMPTY_FC);
     set('ndvi', twin.ndvi?.grid);
+    set('drainage', twin.floodRisk?.grid);
     set('water', twin.eco?.water);
     set('parking', twin.campusLayers?.parking);
     set('bio', twin.eco?.bio.pins);
@@ -633,7 +645,7 @@ export function CampusMap({
           geometry: { type: 'Point', coordinates: it.coord! },
         })),
     });
-  }, [ready, twin.ndvi, twin.eco, twin.live, twin.nbs, twin.campusLayers]);
+  }, [ready, twin.ndvi, twin.floodRisk, twin.eco, twin.live, twin.nbs, twin.campusLayers]);
 
   useEffect(() => {
     if (ready) map.current?.setPaintProperty('ndvi', 'fill-color', ndviPaint(twin.vegetationView));
@@ -646,6 +658,7 @@ export function CampusMap({
     const on = (k: Layer) => lens === 'twin' && twin.layers.has(k);
     const vis = (id: string, v: boolean) => m.setLayoutProperty(id, 'visibility', v ? 'visible' : 'none');
     vis('ndvi', on('green'));
+    vis('drainage', on('drainage'));
     vis('water-area', on('water')); vis('water-line', on('water'));
     vis('bio', on('bio'));
     vis('docks', on('flow')); vis('vd', on('flow'));
@@ -729,6 +742,11 @@ export function CampusMap({
       legend = `${l === 'en' ? f.label[0] : f.label[1]} · ${f.speed ?? '—'} km/h · ${Number(f.vph).toLocaleString('en-US')} ${l === 'en' ? 'veh/h' : '輛/時'} · Freeway Bureau VD`;
     } else if (parsed.kind === 'bio') {
       legend = `${parsed.p.vn && parsed.p.vn !== parsed.p.sp ? parsed.p.vn + ' · ' : ''}${parsed.p.sp} · ${parsed.p.y} · ±${parsed.p.u} m · GBIF`;
+    } else if (parsed.kind === 'drainage') {
+      const p = parsed.p;
+      legend = l === 'en'
+        ? `TWI proxy ${Number(p.r).toFixed(2)} · TWI ${p.twi} · elev ${p.e} m · slope ${p.s}° · modeled (no drainage network)`
+        : `地形匯流指標 ${Number(p.r).toFixed(2)}・TWI ${p.twi}・高程 ${p.e} m・坡度 ${p.s}°・模式代理`;
     } else if (parsed.kind === 'parking') {
       const p = parsed.p;
       const name = p.name || PARKING_NAMES[p.kind as ParkingKind]?.[l === 'en' ? 0 : 1];
