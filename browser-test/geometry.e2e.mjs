@@ -7,12 +7,14 @@ const noReading = { source: 'Fixture', tier: 'unavailable', asOf: null };
 test.setTimeout(60_000);
 
 async function openCampus(page, news = { items: [], meta: noReading }) {
+  // Geometry fixtures run offline. The independent rendered audit checks the production fonts.
+  await page.route('https://**/*', route => route.abort());
   await page.route('**/api/today', route => route.fulfill({ status: 503 }));
   await page.route('**/api/live', route => route.fulfill({ json: { road: { data: [], meta: noReading } } }));
   await page.route('**/api/news', route => route.fulfill({ json: news }));
   await page.route('https://apis.youbike.com.tw/**', route => route.fulfill({ json: [] }));
   await page.route('https://tiles.openfreemap.org/**/*.pbf', route => route.fulfill({ contentType: 'application/x-protobuf', body: '' }));
-  await page.goto('/');
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('#map[data-map-ready="true"]')).toBeVisible({ timeout: 15_000 });
   await page.evaluate(() => Promise.race([document.fonts.ready, new Promise(resolve => setTimeout(resolve, 1500))]));
 }
