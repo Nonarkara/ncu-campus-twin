@@ -50,6 +50,14 @@ const PARKING_NAMES: Record<ParkingKind, [string, string]> = {
 };
 const CAMPUS_VIEW_LIMITS: [number, number, number, number] = [121.168, 24.952, 121.216, 24.982];
 const BOUNDS: [number, number, number, number] = [121.1849, 24.9651, 121.1968, 24.9717]; // OSM relation/18727079 bbox
+function fitDistrict(map: MLMap, bounds: [number, number, number, number], duration: number) {
+  const instruments = map.getContainer().querySelector('.maplibregl-ctrl-bottom-right');
+  const lowerEdge = Math.ceil(instruments?.getBoundingClientRect().height ?? 0);
+  map.fitBounds(bounds, {
+    padding: { top: 24, right: 24, bottom: lowerEdge + 24, left: 24 },
+    pitch: 0, bearing: 0, duration,
+  });
+}
 // Global style state changes paint expressions without rebuilding the canvas or its sources.
 const tone = (dark: string, light: string): ExpressionSpecification =>
   ['case', ['boolean', ['global-state', 'light'], false], light, dark];
@@ -682,7 +690,7 @@ export function CampusMap({
       campusView.current = { map: m, center: m.getCenter().toArray(), zoom: m.getZoom(), pitch: m.getPitch(), bearing: m.getBearing() };
       m.setMaxBounds(null);
       m.setMinZoom(10);
-      m.fitBounds(districtBounds, { pitch: 0, bearing: 0, padding: 24, duration: 0 });
+      fitDistrict(m, districtBounds, 0);
     } else if (!districtBounds && campusView.current) {
       const { center, zoom, pitch, bearing } = campusView.current;
       m.setMinZoom(13.5);
@@ -764,7 +772,9 @@ export function CampusMap({
     const m = map.current;
     if (!m) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    m.fitBounds(districtBounds ?? BOUNDS, { padding: 28, duration: reduced ? 0 : 240, pitch: m.getPitch(), bearing: m.getBearing() });
+    const duration = reduced ? 0 : 240;
+    if (districtBounds) fitDistrict(m, districtBounds, duration);
+    else m.fitBounds(BOUNDS, { padding: 28, duration, pitch: m.getPitch(), bearing: m.getBearing() });
   };
 
   let legend: string;
