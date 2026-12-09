@@ -413,6 +413,14 @@ details.cat[open] summary::after { content: '⌄'; }
 /* audit 2026-12-09 */
 @media (max-width: 359px) { .brand span { display: none; } }   /* 320 px: brand and EN/中 each wrapped */
 .map-loading { position: absolute; left: 12px; bottom: 12px; margin: 0; font-size: var(--t-micro); color: var(--dim); pointer-events: none; }
+
+/* Tablet / medium single-column band (560–899 px): prevent 788 px stretched rows and oversized SVG charts (MSH-02 / MSH-03). */
+@media (min-width: 560px) and (max-width: 899px) {
+  .steady { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
+  .anchors { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .news-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
+  .chart { max-width: 460px; }
+}
 .nbs-note { color: var(--dim); }
 .inspector:focus { outline: none; }
 .inspector:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }

@@ -103,3 +103,19 @@ test.describe('1024 px desktop Twin with news', () => {
     await checkWidth(page);
   });
 });
+
+test.describe('820 px tablet single-column panel', () => {
+  test.use({ viewport: { width: 820, height: 1180 }, locale: 'en-US' });
+  test('uses multi-column grids and caps chart width so rows do not stretch across void', async ({ page }) => {
+    await openCampus(page);
+    await checkWidth(page);
+    const steadyWidth = await page.locator('.steady li').first().evaluate(el => el.getBoundingClientRect().width);
+    const anchorWidth = await page.locator('.anchors .anchor-btn').first().evaluate(el => el.getBoundingClientRect().width);
+    expect(steadyWidth).toBeLessThanOrEqual(420);
+    expect(anchorWidth).toBeLessThanOrEqual(280);
+    await page.locator('#lens-tab-power').click();
+    const chartBox = await page.locator('.chart').first().boundingBox();
+    expect(chartBox).not.toBeNull();
+    expect(chartBox.width).toBeLessThanOrEqual(465);
+  });
+});
