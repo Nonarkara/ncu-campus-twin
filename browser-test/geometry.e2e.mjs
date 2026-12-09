@@ -95,7 +95,7 @@ test.describe('1024 px desktop Twin with news', () => {
     });
     await page.locator('#lens-tab-twin').click();
     await expect(page.getByRole('region', { name: 'NCU news wire' })).toBeVisible();
-    await page.getByRole('button', { name: 'Terrain wetness', exact: true }).click();
+    await page.getByRole('button', { name: 'Drainage proxy', exact: true }).click();
     await page.getByRole('button', { name: 'District', exact: true }).click();
     await expect(page.getByRole('link', { name: 'Method and credits' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'OSM district boundary' })).toBeVisible();

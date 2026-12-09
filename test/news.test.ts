@@ -111,3 +111,13 @@ it('validates individual saved records and interprets historical collection-time
   expect(items).toEqual([known, { ...legacyFallback, publishedAt: null }]);
   expect(readNewsItems([legacyFallback], Date.parse(seen))).toEqual([legacyFallback]);
 });
+
+describe('sensitive headlines stay off the campus console', () => {
+  it('flags crime and sexual-violence stories, leaves campus news alone', async () => {
+    const { isSensitive } = await import('../src/shared/news');
+    expect(isSensitive('「今天一定要X到妳」OL加班到深夜…遭陌生男闖入壓制欲硬上')).toBe(true);
+    expect(isSensitive('桃園中壢毒駕害1死6傷！ 肇事28歲男裁定收押')).toBe(true);
+    expect(isSensitive('宏致30週年運動會 董座袁万丁：持續深化與中央大學產學合作培育人才')).toBe(false);
+    expect(isSensitive('NCU AI lab wins award')).toBe(false);
+  });
+});

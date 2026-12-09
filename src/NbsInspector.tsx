@@ -76,7 +76,7 @@ export function NbsInspector({
         <img src={item.src} alt={pick(item.title, l)} loading="eager" />
       </figure>
 
-      <p className="nbs-desc">{pick(item.summary, l)}</p>
+      <p className="nbs-desc"><span className="nbs-note">{l === 'en' ? 'Observed feature; role inferred from the photo, not measured.' : '現場所見；功能由照片推斷，未經量測。'}</span> {pick(item.summary, l)}</p>
 
       <div className="nbs-fns">
         {item.functions.map(fn => (

@@ -340,11 +340,11 @@ test('loads wetness on demand and retries an invalid model snapshot', async ({ p
     ? route.fulfill({ json: { meta: { tier: 'live' } } }) : route.continue());
   await page.goto('/');
   await page.getByRole('tab', { name: 'Twin' }).click();
-  const toggle = page.getByRole('button', { name: 'Terrain wetness', exact: true });
+  const toggle = page.getByRole('button', { name: 'Drainage proxy', exact: true });
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   expect(requests).toBe(0);
   await toggle.click();
-  await expect(page.getByText('Terrain wetness unavailable.')).toBeVisible();
+  await expect(page.getByText('Drainage proxy unavailable.')).toBeVisible();
   await page.getByRole('button', { name: 'Retry terrain' }).click();
   await expect(page.getByRole('link', { name: 'Method and credits' })).toBeVisible();
   await expect(toggle).toBeFocused();

@@ -72,7 +72,7 @@ const T = {
   find: ['Find', '查詢'],
   power: ['Microgrid', '微電網'],
   move: ['Move', '交通'],
-  none: ['No exceptions in available feeds.', '現有資料未顯示異常。'],
+  none: ['No exceptions in connected feeds · CWA warnings not connected.', '已連線資料未顯示異常・氣象署警特報尚未串接。'],
   steady: ['Campus pulse', '校園即時脈動'],
   off: ['internal feeds not connected yet', '項校內系統尚未串接'],
   by: ['by', '於'],
@@ -107,6 +107,7 @@ const OPERATOR_TIMETABLES = {
 
 function revealInspector() {
   if (window.innerWidth >= 900) return;
+  requestAnimationFrame(() => (document.querySelector('.inspector') as HTMLElement | null)?.focus({ preventScroll: true }));
   requestAnimationFrame(() => document.querySelector('.inspector')?.scrollIntoView({
     block: 'start',
     behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
@@ -162,7 +163,7 @@ function BuildingInspector({
   );
 
   return (
-    <aside className="inspector" aria-label={l === 'en' ? 'Building dossier' : '建物資訊'}>
+    <aside className="inspector" tabIndex={-1} aria-label={l === 'en' ? 'Building dossier' : '建物資訊'}>
       <div className="insp-head">
         <div>
           <strong>{(l === 'en' ? en ?? zh : zh) ?? (l === 'en' ? 'Unnamed building' : '未命名建物')}</strong>
@@ -204,7 +205,7 @@ function BuildingInspector({
           <div>
             <dt>{l === 'en' ? 'Rooftop PV (screen)' : '屋頂光電（篩選）'}</dt>
             <dd>
-              {Math.round(lowKwp)}–{Math.round(p.kwp)} kWp · {Math.round(p.kwh_yr / 1000)} MWh/yr · {co2} t CO₂e/yr
+              {Math.round(lowKwp)}–{Math.round(p.kwp)} kWp · {Math.round(p.kwh_yr / 2000)}–{Math.round(p.kwh_yr / 1000)} MWh/yr · {+(co2 / 2).toFixed(1)}–{co2} t CO₂e/yr
               {todayKwh !== null && (
                 <small>
                   {l === 'en'
@@ -781,8 +782,8 @@ function MoveLens({
         <p>
           {!verified ? <a className="operator-link" href={OPERATOR_TIMETABLES.taipei} target="_blank" rel="noopener noreferrer">{pick(CHECK_OPERATOR, l)}</a> : nextTaipei && nextTaipeiMin !== null
             ? (l === 'en'
-              ? `9025A to Taipei scheduled · next ${nextTaipei[2]} (${fmtCountdown(nextTaipeiMin, l)})`
-              : `班 9025A 往臺北（班表）・下班 ${nextTaipei[2]}（${fmtCountdown(nextTaipeiMin, l)}）`)
+              ? `left today · 9025A to Taipei · next ${nextTaipei[2]} (${fmtCountdown(nextTaipeiMin, l)})`
+              : `班今日剩餘・9025A 往臺北（班表）・下班 ${nextTaipei[2]}（${fmtCountdown(nextTaipeiMin, l)}）`)
             : (l === 'en'
               ? 'No more campus stops in the 9025A timetable'
               : '9025A 班表今日已無繞駛中大班次')}

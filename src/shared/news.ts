@@ -108,6 +108,11 @@ export function classifyScope(title: string, defaultScope: NewsScope): NewsScope
   return defaultScope === 'ncu' && /中大|中央/i.test(title) ? 'ncu' : 'taoyuan';
 }
 
+/** Crime and sexual-violence headlines are not campus operations data: they never reach the console's lists or wire.
+ *  (Audit 2026-12-09: the default corpus view opened on an assault story from the Taoyuan feed.) */
+const SENSITIVE = /性侵|性騷|強制猥褻|猥褻|硬上|強姦|強暴|姦|殺人|命案|屍|槍擊|砍人|毒駕|酒駕|肇事|身亡|死亡車禍|詐騙|綁架|自殺|\b(rape|sexual assault|murder|homicide|stabbing|shooting|suicide)\b/i;
+export function isSensitive(title: string): boolean { return SENSITIVE.test(title); }
+
 export function classifyTopic(title: string): NewsTopic {
   // English terms need word boundaries: bare 'ai' matched 'Taiwan', 'rain' matched 'training'.
   if (/微電網|太陽能|光電|儲能|停電|台電|電網|淨零|碳中和|綠能|節能|氫能/.test(title) || /\b(microgrid|solar|energy|carbon|power grid|outage)\b/i.test(title)) return 'energy';
