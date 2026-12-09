@@ -848,6 +848,7 @@ export function CampusMap({
   return (
     <div className="map" id="map" lang={l === 'zh' ? 'zh-Hant' : 'en'} data-map-ready={!!campus && ready && paintedCampus === campus}>
       <div className="map-surface" ref={el} />
+      {!(campus && ready) && <p className="map-loading" role="status">{l === 'en' ? 'Loading campus map…' : '正在載入校園地圖…'}</p>}
       <div className="mapctl">
         <button aria-pressed={!photo} onClick={() => setPhoto(false)}>{l === 'en' ? 'Plan' : <span lang="zh-Hant">平面</span>}</button>
         <button aria-pressed={photo} onClick={() => setPhoto(true)}>{l === 'en' ? 'Photo' : '航照'}</button>
@@ -885,11 +886,11 @@ export function CampusMap({
             ? (l === 'en' ? 'District boundary unavailable.' : '行政區界暫無資料。')
             : (l === 'en' ? 'Loading district boundary…' : '正在載入行政區界…')}</span>)}
         {terrainOn && (terrain
-          ? <span className="layer-key">{l === 'en' ? 'Teal dots · stronger color = higher modeled wetness.' : '青色圓點越明顯，地形濕度模式值越高。'}{' '}
+          ? <span className="layer-key">{l === 'en' ? 'Teal = where water converges (TWI, 30 m model). Not flood depth.' : '青色 = 水流易匯集處（TWI，30 m 模型）。非淹水深度。'}{' '}
               <a className="map-key-source" href="/data/terrain-wetness-notice.txt" target="_blank" rel="noreferrer">{l === 'en' ? 'Method and credits' : '方法與來源'}</a></span>
           : <span className="feed-notice"><span role="status">{twin.terrain.error
-            ? (l === 'en' ? 'Terrain wetness unavailable.' : '地形濕度暫無資料。')
-            : (l === 'en' ? 'Loading terrain wetness…' : '正在載入地形濕度…')}</span>
+            ? (l === 'en' ? 'Drainage proxy unavailable.' : '排水代理指標暫無資料。')
+            : (l === 'en' ? 'Loading drainage proxy…' : '正在載入排水代理指標…')}</span>
             {twin.terrain.error && <button onClick={() => {
               document.getElementById('twin-layer-drainage')?.focus({ preventScroll: true });
               twin.terrain.retry();

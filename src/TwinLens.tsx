@@ -20,7 +20,7 @@ export const LAYERS: { k: Layer; t: [string, string] }[] = [
   { k: 'nbs', t: ['NbS', '自然解方'] },
   { k: 'green', t: ['Green', '綠覆'] },
   { k: 'water', t: ['Water', '水系'] },
-  { k: 'drainage', t: ['Terrain wetness', '地形濕度'] },
+  { k: 'drainage', t: ['Drainage proxy', '排水代理'] },
   { k: 'district', t: ['District', '行政區界'] },
   { k: 'flow', t: ['Flow', '交通'] },
   { k: 'bio', t: ['Wildlife', '物種'] },
@@ -268,7 +268,7 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, t
         )}
         {layers.has('drainage') && terrain && (
           <div>
-            <dt>{l === 'en' ? 'Terrain wetness' : '地形濕度'}</dt>
+            <dt>{l === 'en' ? 'Drainage proxy (TWI)' : '排水代理指標（TWI）'}</dt>
             <dd>
               <b>{n0(terrain.summary.cells)}</b> {l === 'en' ? 'modeled cells near campus' : '格校園周邊模式網格'}
               <small>

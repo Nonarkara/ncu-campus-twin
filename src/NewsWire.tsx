@@ -1,7 +1,7 @@
 // Live running news wire + analyzable NCU / Taoyuan news corpus UI.
 // Motion law: user-controllable (pause/prev/next), pauses on hover/focus/hidden page, honors prefers-reduced-motion.
 import { useEffect, useMemo, useState } from 'react';
-import { isRecentlyPublished, type NewsPayload, type NewsScope, type NewsTopic } from './shared/news';
+import { isRecentlyPublished, isSensitive, type NewsPayload, type NewsScope, type NewsTopic } from './shared/news';
 
 type L = 'en' | 'zh';
 
@@ -30,7 +30,7 @@ const ARCHIVE_MS = 30 * 86400e3;
 
 export function NewsTicker({ news, l }: { news: NewsPayload | null; l: L }) {
   // The fixed wire is NCU-only: city politics and crime from the Taoyuan feed stay in the corpus panel, not on the console.
-  const items = useMemo(() => (news?.items ?? []).filter(it => it.scope === 'ncu' && isRecentlyPublished(it, Date.now(), ARCHIVE_MS)).slice(0, 20), [news]);
+  const items = useMemo(() => (news?.items ?? []).filter(it => it.scope === 'ncu' && !isSensitive(it.title) && isRecentlyPublished(it, Date.now(), ARCHIVE_MS)).slice(0, 20), [news]);
   const [idx, setIdx] = useState(0);
   const [paused, setPaused] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
@@ -79,14 +79,14 @@ export function NewsTicker({ news, l }: { news: NewsPayload | null; l: L }) {
 }
 
 export function NewsCorpusPanel({ news, l }: { news: NewsPayload | null; l: L }) {
-  const [scope, setScope] = useState<'all' | NewsScope>('all');
+  const [scope, setScope] = useState<'all' | NewsScope>('ncu'); // the console opens on NCU, not city crime
   const [topic, setTopic] = useState<NewsTopic | null>(null);
   const [showAll, setShowAll] = useState(false);
 
   if (!news || !news.items.length) return null;
 
   const filtered = news.items.filter(it =>
-    (scope === 'all' || it.scope === scope) && (!topic || it.topic === topic),
+    !isSensitive(it.title) && (scope === 'all' || it.scope === scope) && (!topic || it.topic === topic),
   );
   const shown = filtered.slice(0, showAll ? 15 : 6);
   const topics = (Object.entries(news.stats.byTopic) as [NewsTopic, number][])
