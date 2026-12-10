@@ -850,8 +850,8 @@ export function CampusMap({
   } else if (lens === 'twin') {
     const overlay = twin.layers.has('green') && twin.ndvi;
     legend = overlay && twin.fieldCells
-      ? (l === 'en' ? 'Outline = field check · clay ↓ lower · teal ↑ higher · pale = other · blank = no comparison'
-        : '輪廓＝現勘區・赤色 ↓ 下降・青色 ↑ 上升・淺色＝其他・空白＝無可比資料')
+      ? (l === 'en' ? 'Field check outline · clay ↓ lower · teal ↑ higher'
+        : '輪廓＝現勘區・赤色 ↓ 下降・青色 ↑ 上升')
       : overlay
       ? (twin.vegetationView === 'repeat'
         ? (l === 'en' ? 'Repeat 2026 NDVI · clay ↓ lower · teal ↑ higher · ○ YouBike · ● NbS' : '2026 重複變化・赤色 ↓ 下降・青色 ↑ 上升・○ YouBike・● 自然解方')
