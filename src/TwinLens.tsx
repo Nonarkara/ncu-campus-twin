@@ -2,7 +2,7 @@
 // Every row carries its source, tier and age; a feed that fails renders no row.
 import { STUDENT_HEIGHT, STUDENT_LIMIT, WALK_SPEED, type CampusLayers } from './shared/campus-layers';
 import { Fragment, useMemo } from 'react';
-import { repeatedVegetationAreas } from './shared/vegetation';
+import { repeatedVegetationAreas, fieldAreaId } from './shared/vegetation';
 import type { Meta } from './shared/today';
 import type { Live } from './shared/live';
 import { SLOW_KMH, DOCK_EN } from './shared/live';
@@ -69,7 +69,7 @@ export interface Eco {
 }
 type Variation = 'higher' | 'lower' | 'other';
 type CellCounts = { comparable: number; higher: number; lower: number; other: number };
-export type VegetationView = 'latest' | 'repeat';
+export type VegetationView = 'latest' | 'repeat' | 'earlier';
 export interface Ndvi {
   meta: Meta & { scenes: { id: string; date: string; sourceUrl?: string }[]; repeatScene?: { id: string; date: string; sourceUrl?: string }; threshold?: number; resolutionM?: number };
   green_share_now: number;
@@ -78,10 +78,27 @@ export interface Ndvi {
   cells_compared: number;
   latest?: CellCounts;
   repeat?: CellCounts;
-  grid: FeatureCollection<Polygon, { v: number; p: number; d: number; shift?: Variation; repeated?: Variation | null }>;
+  grid: FeatureCollection<Polygon, { v: number; p: number; d: number; r?: number | null; shift?: Variation; repeated?: Variation | null }>;
 }
 
-export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, terrain, vegetationView, onVegetationView, live, campus, dir, nbs, selectedNbsId, onSelectNbs, layers, onFocusCoord, onShowMap, l }: {
+export function vegetationPilot(ndvi: Ndvi | null) {
+  const meta = ndvi?.meta;
+  if (!ndvi || !meta?.repeatScene || meta.resolutionM !== 20 || meta.threshold == null || meta.scenes.length !== 2) return null;
+  const threshold = meta.threshold;
+  const [area] = repeatedVegetationAreas(ndvi.grid.features);
+  if (!area || !area.cells.every(cell => {
+    const { r, d } = cell.properties;
+    return r != null && r <= -threshold && d <= -threshold;
+  })) return null;
+  const scenes = [meta.scenes[0], meta.repeatScene, meta.scenes[1]];
+  return {
+    ...area, scenes, threshold: meta.threshold,
+    id: fieldAreaId(scenes.map(scene => scene.id), meta.threshold, area.cells),
+  };
+}
+
+export function TwinLens({ fieldPilot, onOpenField, eco, campusLayers, layerError, onRetryLayers, ndvi, terrain, vegetationView, onVegetationView, live, campus, dir, nbs, selectedNbsId, onSelectNbs, layers, onFocusCoord, onShowMap, l }: {
+  fieldPilot: ReturnType<typeof vegetationPilot>; onOpenField: (id: string) => void;
   campusLayers: CampusLayers | null; layerError: boolean; onRetryLayers: () => void;
   eco: Eco | null; ndvi: Ndvi | null; terrain: TerrainWetnessSnapshot | null; vegetationView: VegetationView; onVegetationView: (view: VegetationView) => void;
   live: Live | null; campus: CampusData | null; dir: Directory | null;
@@ -89,7 +106,7 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, t
   layers: Set<Layer>; onFocusCoord?: (coord: [number, number], trigger?: HTMLButtonElement) => void; onShowMap: (trigger: HTMLButtonElement) => void; l: L;
 }) {
   const delta = ndvi ? Math.round((ndvi.green_share_now - ndvi.green_share_prev) * 10) / 10 : null;
-  const ndviShift = ndvi?.[vegetationView];
+  const ndviShift = vegetationView === 'earlier' ? null : ndvi?.[vegetationView];
   const repeatScene = ndvi?.meta.repeatScene;
   const inspectionAreas = useMemo(() => repeatScene && ndvi?.meta.resolutionM === 20
     ? repeatedVegetationAreas(ndvi.grid.features).slice(0, 3) : [], [ndvi, repeatScene]);
@@ -182,6 +199,9 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, t
               </li>
             ))}
           </ul>
+          {fieldPilot && <button className="inline-jump" onClick={() => onOpenField(fieldPilot.id)}>
+            {l === 'en' ? 'Open field card for largest area' : '查看最大區域的現勘卡'} ›
+          </button>}
           <p className="meta">{l === 'en' ? 'Vegetation signal declined in both passes. Check the cause on site.' : '兩次影像皆顯示植被訊號下降，成因需現地查證。'}</p>
         </section>
       )}

@@ -1,0 +1,134 @@
+import { useEffect, useRef, useState } from 'react';
+import { campusLinkUrl, type CampusLink, type LinkLanguage } from './shared/campus-links';
+import type { Entry } from './shared/directory';
+import type { vegetationPilot } from './TwinLens';
+
+type L = LinkLanguage;
+type FieldArea = NonNullable<ReturnType<typeof vegetationPilot>>;
+
+export function CopyCampusLink({ link, l }: { link: CampusLink; l: L }) {
+  const [status, setStatus] = useState<'copied' | 'manual' | null>(null);
+  const manual = useRef<HTMLInputElement>(null);
+  const url = campusLinkUrl(link, l).href;
+  useEffect(() => { manual.current?.select(); }, [status]);
+  return <>
+    <button className="inline-jump" onClick={async () => {
+      try {
+        await navigator.clipboard.writeText(url);
+        setStatus('copied');
+      } catch {
+        setStatus('manual');
+      }
+    }}>{l === 'en' ? 'Copy link' : '複製連結'}</button>
+    {status === 'manual' && <input ref={manual} className="share-url" aria-label={l === 'en' ? 'Share link' : '分享連結'}
+      value={url} readOnly autoFocus onFocus={event => event.currentTarget.select()} />}
+    <span className="meta" role="status" lang={l === 'en' ? 'en' : 'zh-Hant'}>{status === 'copied' && (l === 'en' ? 'Link copied' : '已複製連結')}</span>
+  </>;
+}
+
+export function DestinationDetails({ link, entry, mapAvailable, onMap, onClose, dock, l }: {
+  link: CampusLink; entry: Entry; mapAvailable: boolean; onMap: (trigger: HTMLButtonElement) => void; onClose: () => void;
+  dock: { bikes: number; free: number; time: string } | null; l: L;
+}) {
+  const en = l === 'en';
+  const building = link.id === 'international-affairs'
+    ? (en ? 'Teaching and Research Building (TR), first floor' : '教學研究大樓一樓')
+    : (en ? 'Main Library' : entry.building);
+  return <section className="shared-detail" lang={en ? 'en' : 'zh-Hant'} tabIndex={-1} aria-labelledby="destination-title">
+    <h1 id="destination-title">{en ? entry.en : entry.zh}</h1>
+    <p lang={en ? 'zh-Hant' : 'en'}>{en ? entry.zh : entry.en}</p>
+    <p>{building}</p>
+    <p>{en ? 'National Central University · 300 Zhongda Road, Zhongli' : '國立中央大學・中壢區中大路 300 號'}</p>
+    <div className="shared-actions">
+      {mapAvailable && <button className="inline-jump" onClick={event => onMap(event.currentTarget)}>
+        {en ? 'Show building on map' : '在地圖上顯示建物'} ›
+      </button>}
+      <a href={entry.url}>{en ? 'Official page' : '官方網頁'}</a>
+      <CopyCampusLink key={l} link={link} l={l} />
+      <button className="inline-jump" onClick={onClose}>{en ? 'Close destination' : '關閉目的地'}</button>
+    </div>
+    {link.id === 'library' && <p className="meta library-dock">
+      <a href="https://admission.ncu.edu.tw/p/412-1024-2400.php">{en ? 'Library YouBike station' : '中央大學圖書館 YouBike 站'}</a>
+      {dock && (en ? ` · ${dock.bikes} bikes · ${dock.free} spaces · YouBike ${dock.time} TPE`
+        : `・${dock.bikes} 輛可借・${dock.free} 格可還・YouBike ${dock.time}（臺灣時間）`)}
+    </p>}
+  </section>;
+}
+
+/** A north-up sketch of the selected source grid, used on screen and in print. */
+function FieldSketch({ area, l }: { area: FieldArea; l: L }) {
+  const sketch = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = sketch.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const rings = area.cells.map(cell => cell.geometry.coordinates[0]);
+    const points = rings.flat();
+    const west = Math.min(...points.map(point => point[0]));
+    const north = Math.max(...points.map(point => point[1]));
+    const east = Math.max(...points.map(point => point[0]));
+    const south = Math.min(...points.map(point => point[1]));
+    const longitudeScale = Math.cos(north * Math.PI / 180);
+    const scale = Math.min(184 / ((east - west) * longitudeScale), 132 / (north - south));
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#fbf6e8';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#213236';
+    ctx.font = '20px sans-serif';
+    ctx.fillText('N ↑', 193, 25);
+    ctx.fillStyle = '#914331';
+    ctx.strokeStyle = '#fbf6e8';
+    for (const ring of rings) {
+      ctx.beginPath();
+      ring.forEach(([lon, lat], i) => {
+        const x = 16 + (lon - west) * longitudeScale * scale;
+        const y = 14 + (north - lat) * scale;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }, [area]);
+  return <canvas className="field-sketch" ref={sketch} width={244} height={158} role="img"
+    aria-label={l === 'en' ? 'North-up diagram of the selected cells, 20 metres per cell' : '現勘網格示意圖，上方為北，每格 20 公尺'} />;
+}
+
+export function FieldDetails({ area, onMap, onClose, l }: {
+  area: FieldArea;
+  onClose: () => void;
+  onMap: (trigger: HTMLButtonElement) => void; l: L;
+}) {
+  const en = l === 'en';
+  const [latest, earlier, baseline] = area.scenes;
+  return <section className="shared-detail field-detail" lang={en ? "en" : "zh-Hant"} tabIndex={-1} aria-labelledby="field-title">
+    <h1 id="field-title">{en ? 'Vegetation field check' : '植被現勘'}</h1>
+    <p>{en ? `${area.cellCount} cells · ~${(area.cellCount * 0.04).toFixed(2)} ha of sampled grid`
+      : `${area.cellCount} 個網格・取樣範圍約 ${(area.cellCount * 0.04).toFixed(2)} 公頃`}</p>
+    <button className="inline-jump field-show-map" onClick={event => onMap(event.currentTarget)}>{en ? 'Show map' : '顯示地圖'} ›</button>
+    <figure className="field-figure">
+      <FieldSketch area={area} l={l} />
+      <figcaption className="meta">
+        {en ? 'Sentinel‑2 L2A · observed · 20 m grid' : 'Sentinel‑2 L2A・觀測・20 公尺網格'}
+        <br />{en ? 'Reference scene' : '基準影像'}{' '}
+        <a href={baseline.sourceUrl}>{baseline.date}</a>{' · '}
+        {en ? 'Comparison scenes' : '比較影像'}{' '}
+        <a href={earlier.sourceUrl}>{earlier.date}</a>{' / '}
+        <a href={latest.sourceUrl}>{latest.date}</a>
+        <br />{en ? 'NDVI fell by at least' : '兩次比較的 NDVI 降幅皆達'}{' '}{area.threshold}{en ? ' in each comparison.' : '。'}
+      </figcaption>
+    </figure>
+    <p>{en ? 'What is visible here on the ground? Record the date, vegetation, and any visible disturbance.' : '現地看得到什麼？請記錄日期、植被及可見的擾動。'}</p>
+    <p className="meta">
+      {en ? 'National Central University · reference cell centre' : '國立中央大學・參考網格中心'}
+      {' · '}{area.coord[1].toFixed(5)}°N, {area.coord[0].toFixed(5)}°E (WGS84)
+    </p>
+    <p className="meta">{en ? 'Candidate for site inspection · Field observation pending' : '現勘候選區・待現地查證'}</p>
+    <div className="shared-actions">
+      <CopyCampusLink key={l} link={{ kind: 'field', id: area.id }} l={l} />
+      <button className="inline-jump" onClick={() => window.print()}>{en ? 'Print field card' : '列印現勘卡'}</button>
+      <button className="inline-jump" onClick={onClose}>{en ? 'Close field card' : '關閉現勘卡'}</button>
+    </div>
+  </section>;
+}

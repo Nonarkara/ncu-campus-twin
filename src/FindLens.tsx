@@ -1,5 +1,6 @@
 // Find lens: the official NCU directory, by category, every entry linked to the page it came from.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { destinationFor } from './shared/campus-links';
 import { directoryEntries, type Directory } from './shared/directory';
 
 type L = 'en' | 'zh';
@@ -15,10 +16,11 @@ const WORDS: Record<string, string> = {
 const ORDER = ['safety', 'academic', 'admin', 'research', 'housing', 'facility'];
 const UNIT: Record<string, [string, string]> = { seats: ['seats', '席'], beds: ['beds', '床'], spaces: ['spaces', '格'] };
 
-export function FindLens({ dir, status, onRetry, onFocusBuilding, hasFootprint, l }: {
+export function FindLens({ dir, status, onRetry, onFocusBuilding, hasFootprint, onOpenDestination, l }: {
   dir: Directory | null;
   status: 'loading' | 'error' | 'retrying';
   onRetry: () => void;
+  onOpenDestination: (id: string) => void;
   hasFootprint: (id: string) => boolean;
   onFocusBuilding: (id: string, trigger: HTMLButtonElement) => void;
   l: L;
@@ -74,6 +76,7 @@ export function FindLens({ dir, status, onRetry, onFocusBuilding, hasFootprint, 
             {c.entries.map(({ key, entry: e }) => {
               const tels = e.tels ?? [];
               const name = l === 'en' ? e.en ?? e.zh : e.zh ?? e.en;
+              const destination = destinationFor(e);
               const alt = l === 'en' ? (e.en ? e.zh : null) : e.en;
               return (
                 <li key={key}>
@@ -86,6 +89,9 @@ export function FindLens({ dir, status, onRetry, onFocusBuilding, hasFootprint, 
                     {tels.length === 1 && <a href={tels[0].href}>{l === 'en' ? (e.phone ?? '').replace(/分機\s*/g, 'ext. ') : e.phone}</a>}
                     {tels.length > 1 && tels.map(t => <a key={t.href} href={t.href}>{l === 'en' ? t.label.replace(/分機\s*/g, 'ext. ') : t.label}</a>)}
                     {!tels.length && e.phone && <span>{l === 'en' ? e.phone.replace(/分機\s*/g, 'ext. ') : e.phone}</span>}
+                    {destination && <button onClick={() => onOpenDestination(destination.id)} aria-label={l === 'en' ? `Open destination for ${name}` : `開啟${name}目的地`}>
+                      {l === 'en' ? 'Destination' : '目的地'} ›
+                    </button>}
                     {e.osm && hasFootprint(e.osm) && <button onClick={event => onFocusBuilding(e.osm!, event.currentTarget)}>{l === 'en' ? 'Map' : '地圖'} ›</button>}
                   </span>
                 </li>

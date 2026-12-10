@@ -3,6 +3,7 @@ import { isSurroundingsSnapshot, isZhongliBoundary, type TerrainWetnessSnapshot 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Eco, Layer, Ndvi, VegetationView } from './TwinLens';
 import type { GeoJSON } from 'geojson';
+import type { RepeatCell } from './shared/vegetation';
 import { makeWalkers, walkerFeatures, type CampusLayers, type ParkingKind } from './shared/campus-layers';
 import type { Appearance } from './shared/appearance';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
@@ -36,6 +37,7 @@ export interface TwinData {
   ndvi: Ndvi | null;
   terrain: { data: TerrainWetnessSnapshot | null; error: boolean; retry: () => void };
   vegetationView: VegetationView;
+  fieldCells?: RepeatCell[];
   live: import('./shared/live').Live | null;
   nbs: import('./NbsInspector').NbsDataset | null;
   selectedNbsId: string | null;
@@ -71,12 +73,15 @@ const clay = (opacity: number) => tone(`rgba(243,143,107,${opacity})`, `rgba(180
 const isabella = (opacity: number) => tone(`rgba(222,190,118,${opacity})`, `rgba(138,107,49,${opacity})`);
 const amber = (opacity: number) => tone(`rgba(255,195,105,${opacity})`, `rgba(145,66,14,${opacity})`);
 const HEIGHT_RAMP = [4, tone('#355557', '#c5cbc0'), 18, tone('#639d9d', '#57868a'), 42, tone('#b3e0d8', '#23545c')] as const;
-const ndviPaint = (view: VegetationView): ExpressionSpecification => {
+const ndviPaint = (view: VegetationView, threshold = 0.15, inFieldCard = false): ExpressionSpecification => {
   const shift: ExpressionSpecification = view === 'repeat'
     ? ['coalesce', ['get', 'repeated'], 'masked']
-    : ['coalesce', ['get', 'shift'], ['case', ['<=', ['get', 'd'], -0.15], 'lower', ['>=', ['get', 'd'], 0.15], 'higher', 'other']];
+    : view === 'earlier'
+      ? ['case', ['==', ['get', 'r'], null], 'masked', ['<=', ['number', ['get', 'r'], 0], -threshold], 'lower',
+        ['>=', ['number', ['get', 'r'], 0], threshold], 'higher', 'other']
+      : ['coalesce', ['get', 'shift'], ['case', ['<=', ['get', 'd'], -0.15], 'lower', ['>=', ['get', 'd'], 0.15], 'higher', 'other']];
   // Never smear unchanged cells into a gray graph-paper checkerboard in repeat mode; highlight only verified change.
-  const other: ExpressionSpecification = view === 'repeat' ? ink(0)
+  const other: ExpressionSpecification = inFieldCard ? ink(0.14) : view !== 'latest' ? ink(0)
     : ['interpolate', ['linear'], ['get', 'v'], 0.1, ink(0), 0.4, medici(0.08), 0.8, medici(0.22)];
   return ['match', shift, 'lower', clay(0.68), 'higher', medici(0.63), 'masked', ink(0), other];
 };
@@ -118,7 +123,7 @@ interface CampusMapProps {
   portfolioIds: Set<string>;
   selectedStopName: string | null;
   onSelectStop: (name: string | null) => void;
-  focusCoord: { coord: [number, number]; seq: number; stopRadius?: true } | null;
+  focusCoord: { coord: [number, number]; seq: number; stopRadius?: true; cells?: RepeatCell[] } | null;
   twin: TwinData;
 }
 
@@ -257,9 +262,12 @@ export function CampusMap({
       });
 
       // Twin lens: Sentinel-2 NDVI grid, water network, wildlife pins, live docks, detectors, and NbS field dots
-      for (const id of ['ndvi', 'drainage', 'water', 'bio', 'docks', 'vd', 'nbs', 'students', 'parking']) m.addSource(id, { type: 'geojson', data: EMPTY_FC });
+      for (const id of ['ndvi', 'field-cells', 'drainage', 'water', 'bio', 'docks', 'vd', 'nbs', 'students', 'parking']) m.addSource(id, { type: 'geojson', data: EMPTY_FC });
       m.addLayer({ id: 'ndvi', type: 'fill', source: 'ndvi', layout: { visibility: 'none' }, paint: {
         'fill-color': ndviPaint('latest'), 'fill-antialias': false } });
+      m.addLayer({ id: 'field-cells', type: 'line', source: 'field-cells', layout: { visibility: 'none' }, paint: {
+        'line-color': ink(0.82), 'line-width': 1.5,
+      } });
       m.addLayer({ id: 'water-area', type: 'fill', source: 'water', filter: ['==', ['geometry-type'], 'Polygon'], layout: { visibility: 'none' },
         paint: { 'fill-color': medici(0.16), 'fill-outline-color': medici(0.42) } });
       m.addLayer({ id: 'water-line', type: 'line', source: 'water', filter: ['==', ['geometry-type'], 'LineString'], layout: { visibility: 'none' },
@@ -666,8 +674,11 @@ export function CampusMap({
   }, [ready, twin.ndvi, twin.eco, twin.live, twin.nbs, twin.campusLayers]);
 
   useEffect(() => {
-    if (ready) map.current?.setPaintProperty('ndvi', 'fill-color', ndviPaint(twin.vegetationView));
-  }, [ready, twin.vegetationView]);
+    const m = map.current;
+    if (!ready || !m) return;
+    m.setPaintProperty('ndvi', 'fill-color', ndviPaint(twin.vegetationView, twin.ndvi?.meta.threshold, !!twin.fieldCells));
+    m.getSource<GeoJSONSource>('field-cells')?.setData({ type: 'FeatureCollection', features: twin.fieldCells ?? [] });
+  }, [ready, twin.vegetationView, twin.ndvi?.meta.threshold, twin.fieldCells]);
 
   useEffect(() => {
     const m = map.current;
@@ -707,6 +718,7 @@ export function CampusMap({
     const on = (k: Layer) => lens === 'twin' && twin.layers.has(k);
     const vis = (id: string, v: boolean) => m.setLayoutProperty(id, 'visibility', v ? 'visible' : 'none');
     vis('ndvi', on('green'));
+    vis('field-cells', on('green'));
     vis('water-area', on('water')); vis('water-line', on('water'));
     vis('bio', on('bio'));
     vis('docks', on('flow')); vis('vd', on('flow'));
@@ -755,6 +767,14 @@ export function CampusMap({
     const m = map.current;
     if (!m || !ready || !focusCoord) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (focusCoord.cells?.length) {
+      const bounds = new LngLatBounds();
+      for (const cell of focusCoord.cells) {
+        for (const [lon, lat] of cell.geometry.coordinates[0]) bounds.extend([lon, lat]);
+      }
+      m.fitBounds(bounds, { padding: 40, maxZoom: 18, pitch: 0, bearing: 0, duration: reduced ? 0 : 280 });
+      return;
+    }
     if (focusCoord.stopRadius) {
       const bounds = new LngLatBounds();
       for (const [lon, lat] of circlePolygon(focusCoord.coord, 300)) bounds.extend([lon, lat]);
@@ -829,7 +849,10 @@ export function CampusMap({
     legend = l === 'en' ? 'Zhongli District · dashed ochre · local detail' : '土黃虛線：中壢區界・校園周邊詳圖';
   } else if (lens === 'twin') {
     const overlay = twin.layers.has('green') && twin.ndvi;
-    legend = overlay
+    legend = overlay && twin.fieldCells
+      ? (l === 'en' ? 'Outline = field check · clay ↓ lower · teal ↑ higher · pale = other · blank = no comparison'
+        : '輪廓＝現勘區・赤色 ↓ 下降・青色 ↑ 上升・淺色＝其他・空白＝無可比資料')
+      : overlay
       ? (twin.vegetationView === 'repeat'
         ? (l === 'en' ? 'Repeat 2026 NDVI · clay ↓ lower · teal ↑ higher · ○ YouBike · ● NbS' : '2026 重複變化・赤色 ↓ 下降・青色 ↑ 上升・○ YouBike・● 自然解方')
         : (l === 'en' ? 'Latest NDVI · clay ↓ lower · teal ↑ higher · ○ YouBike · ● NbS' : '最新影像・赤色 ↓ 下降・青色 ↑ 上升・○ YouBike・● 自然解方'))
