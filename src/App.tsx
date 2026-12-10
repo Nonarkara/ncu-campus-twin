@@ -676,7 +676,7 @@ function PowerLens({
                 >
                   {picked ? '✓' : '+'}
                 </button>
-                <i style={{ width: `${(b.kwp / max) * 100}%` }} />
+                <i className={`w-${Math.round(b.kwp / max / 0.1) * 10}`} />
               </li>
             );
           })}
@@ -1225,6 +1225,7 @@ export function App() {
           <div className="search-wrap">
             <input
               type="search"
+              role="searchbox"
               className="search"
               value={query}
               onChange={e => setQuery(e.target.value)}

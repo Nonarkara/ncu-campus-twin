@@ -73,7 +73,7 @@ export function NbsInspector({
       </div>
 
       <figure className="nbs-fig">
-        <img src={item.src} alt={pick(item.title, l)} loading="eager" />
+        <img src={item.src} alt="" loading="eager" />
       </figure>
 
       <p className="nbs-desc"><span className="nbs-note">{l === 'en' ? 'Observed feature; role inferred from the photo, not measured.' : '現場所見；功能由照片推斷，未經量測。'}</span> {pick(item.summary, l)}</p>
@@ -157,7 +157,7 @@ export function NbsGallery({
             onClick={() => onSelect(it.id)}
             title={pick(it.title, l)}
           >
-            <img src={it.src} alt={pick(it.title, l)} loading="lazy" />
+            <img src={it.src} alt="" loading="lazy" />
             {it.coord && <i className="nbs-pin" aria-label={l === 'en' ? 'Pinned on map' : '已標點於地圖'} />}
             <span>{pick(it.title, l)}</span>
           </button>

@@ -149,9 +149,9 @@ export function TwinLens({ eco, campusLayers, layerError, onRetryLayers, ndvi, t
             </div>
           )}
           <div className="ndvi-track" aria-hidden="true">
-            <span className="ndvi-g" style={{ width: `${(ndviShift.higher / ndviShift.comparable) * 100}%` }} />
-            <span className="ndvi-s" style={{ width: `${(ndviShift.other / ndviShift.comparable) * 100}%` }} />
-            <span className="ndvi-l" style={{ width: `${(ndviShift.lower / ndviShift.comparable) * 100}%` }} />
+            <span className={`ndvi-g w-${Math.round(ndviShift.higher / ndviShift.comparable / 0.1) * 10}`} />
+            <span className={`ndvi-s w-${Math.round(ndviShift.other / ndviShift.comparable / 0.1) * 10}`} />
+            <span className={`ndvi-l w-${Math.round(ndviShift.lower / ndviShift.comparable / 0.1) * 10}`} />
           </div>
           <p className="meta">
             {l === 'en'
