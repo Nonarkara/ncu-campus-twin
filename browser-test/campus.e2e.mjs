@@ -353,3 +353,93 @@ test('loads wetness on demand and retries an invalid model snapshot', async ({ p
   await toggle.click();
   await expect(page.getByRole('link', { name: 'Method and credits' })).toHaveCount(0);
 });
+
+test('shares a bilingual destination and restores the directory with Back', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Find' }).click();
+  await page.getByRole('tabpanel').getByRole('searchbox').fill('Library');
+  await page.getByRole('button', { name: 'Open destination for Library', exact: true }).click();
+  const detail = page.getByRole('region', { name: 'Library', exact: true });
+  await expect(detail.getByRole('link', { name: 'Official page' })).toHaveAttribute('href', /ncu\.edu\.tw/);
+  await detail.getByRole('button', { name: 'Copy link' }).click();
+  await expect(detail.getByRole('status')).toHaveText('Link copied');
+  expect(new URL(await page.evaluate(() => navigator.clipboard.readText())).search).toBe('?place=library&lang=en');
+  await page.getByRole('button', { name: 'Switch to Traditional Chinese' }).click();
+  await expect(page.getByRole('heading', { name: '圖書館', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/lang=zh-Hant/);
+  await page.goBack();
+  await expect(page.locator('#lens-tab-find')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.shared-detail')).toHaveCount(0);
+});
+
+test('keeps a fresh destination legible without a map and handles an obsolete link', async ({ page }) => {
+  await page.route('**/data/campus.json', route => route.abort());
+  await page.goto('/?place=international-affairs&lang=zh-Hant');
+  const detail = page.getByRole('region', { name: '國際事務處' });
+  await expect(detail.getByRole('link', { name: '官方網頁' })).toBeInViewport();
+  await expect(detail.getByText('教學研究大樓一樓')).toBeVisible();
+  await expect(detail.getByRole('button', { name: '在地圖上顯示建物' })).toHaveCount(0);
+  await page.goto('/?place=retired&lang=en');
+  await expect(page.getByText('This destination link is unavailable.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('tabpanel').getByRole('searchbox')).toBeVisible();
+});
+
+test('opens a dated field card from a fresh URL and rejects an obsolete edition', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Twin' }).click();
+  await page.getByRole('button', { name: 'Repeat change' }).click();
+  await page.getByRole('button', { name: 'Open field card for largest area' }).click();
+  const sharedUrl = page.url();
+  expect(new URL(sharedUrl).searchParams.get('field')).toMatch(/^ndvi-/);
+  await page.goto(sharedUrl);
+  const card = page.getByRole('region', { name: 'Vegetation field check', exact: true });
+  await expect(card.getByText('44 cells · ~1.76 ha of sampled grid')).toBeVisible();
+  await expect(card.getByRole('link', { name: '2025-11-15' })).toHaveAttribute('href', /S2B_51RUH_20251115/);
+  await expect(card.getByRole('img', { name: /North-up diagram/ })).toBeVisible();
+  await expect(card.getByText('WGS84', { exact: false })).toBeVisible();
+  const compare = page.getByRole('group', { name: 'Compare satellite passes' });
+  for (const name of ['2026-11-05', '2026-11-17', 'Both passes']) {
+    await compare.getByRole('button', { name }).click();
+    await expect(compare.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
+  }
+  await page.emulateMedia({ media: 'print' });
+  await expect(card).toBeVisible();
+  await expect(page.locator('.map-col')).toBeHidden();
+  await expect(card.getByRole('button', { name: 'Print field card' })).toBeHidden();
+  await page.emulateMedia({ media: 'screen' });
+  await page.goto('/?field=ndvi-obsolete&lang=en');
+  await expect(page.getByText('This field card belongs to an unavailable satellite edition.')).toBeVisible();
+  await expect(card).toHaveCount(0);
+});
+
+test('loads the directory on demand and skips redundant YouBike downloads when returning', async ({ page }) => {
+  let dockRequests = 0;
+  let directoryRequests = 0;
+  await page.route('**/data/directory.json', route => {
+    directoryRequests++;
+    return route.continue();
+  });
+  await page.route('https://apis.youbike.com.tw/**', route => {
+    dockRequests++;
+    return route.fulfill({ json: [] });
+  });
+  const dock = page.waitForResponse(/station-yb2/);
+  await page.goto('/');
+  await dock;
+  await expect(page.locator('.maplibregl-canvas')).toBeVisible();
+  expect(directoryRequests).toBe(0);
+  await page.evaluate(async () => {
+    for (let i = 0; i < 3; i++) {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise(resolve => setTimeout(resolve, 75));
+    }
+  });
+  expect(dockRequests).toBe(1);
+  await page.getByRole('tab', { name: 'Find' }).click();
+  await expect(page.getByRole('tabpanel').getByRole('searchbox')).toBeVisible();
+  expect(directoryRequests).toBe(1);
+  await page.getByRole('tab', { name: 'Today' }).click();
+  await page.getByRole('tab', { name: 'Find' }).click();
+  expect(directoryRequests).toBe(1);
+});

@@ -178,12 +178,25 @@ export function isTerrainWetnessSnapshot(data: unknown): data is TerrainWetnessS
 }
 
 export function isNdviSnapshot(data: unknown): data is Ndvi {
+  const scene = (value: unknown) => record(value) && text(value.id) && text(value.date) &&
+    (value.sourceUrl === undefined || text(value.sourceUrl) && /^https:\/\/sentinel-cogs\.s3\.us-west-2\.amazonaws\.com\//.test(value.sourceUrl));
   if (!record(data) || !source(data.meta) || !text(data.meta.asOf) || !Array.isArray(data.meta.scenes) ||
-    data.meta.scenes.length < 2 || !data.meta.scenes.every(scene => record(scene) && text(scene.id) && text(scene.date))) return false;
+    data.meta.scenes.length < 2 || !data.meta.scenes.every(scene) ||
+    (data.meta.repeatScene !== undefined && !scene(data.meta.repeatScene))) return false;
+  if (data.meta.threshold !== undefined && (!finite(data.meta.threshold) || data.meta.threshold <= 0)) return false;
   const counts = (value: unknown) => record(value) && [value.comparable, value.higher, value.lower, value.other].every(finite);
+  const variation = (value: unknown) => value === 'higher' || value === 'lower' || value === 'other';
   return [data.green_share_now, data.green_share_prev, data.cells_in_campus, data.cells_compared].every(finite) &&
     counts(data.latest) && (data.repeat === undefined || counts(data.repeat)) &&
-    features(data.grid, f => record(f.properties) && [f.properties.v, f.properties.p, f.properties.d].every(finite));
+    features(data.grid, f => {
+      const g = f.geometry;
+      const p = f.properties;
+      return record(g) && g.type === 'Polygon' && Array.isArray(g.coordinates) && g.coordinates.length === 1 &&
+        g.coordinates.every(ring => Array.isArray(ring) && ring.length === 5 && ring.every(position) &&
+          ring[0][0] === ring[4][0] && ring[0][1] === ring[4][1]) &&
+        record(p) && [p.v, p.p, p.d].every(finite) && (p.r == null || finite(p.r)) &&
+        (p.shift === undefined || variation(p.shift)) && (p.repeated == null || variation(p.repeated));
+    });
 }
 
 export function isCampusLayersSnapshot(data: unknown): data is CampusLayers {

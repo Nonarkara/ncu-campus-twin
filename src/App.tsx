@@ -26,7 +26,9 @@ import {
 } from './shared/campus';
 import timetable from '../data/timetable.json';
 import serviceCalendar from '../data/service-calendar.json';
-import { LAYERS, TwinLens, type Layer, type VegetationView } from './TwinLens';
+import { LAYERS, TwinLens, vegetationPilot, type Layer, type VegetationView } from './TwinLens';
+import { DestinationDetails, FieldDetails } from './CampusLinkDetails';
+import { campusLinkUrl, readCampusLink, DESTINATIONS, destinationFor, type CampusLink } from './shared/campus-links';
 import { FindLens } from './FindLens';
 import { directoryEntries, isDirectory, type Directory } from './shared/directory';
 import type { Lens } from './CampusMap';
@@ -41,24 +43,36 @@ import { fetchFeed } from './shared/fetch-feed';
 import { isCampusSnapshot, isEcoSnapshot, isTerrainWetnessSnapshot, isNbsSnapshot, isSolarSnapshot, isSolarSeason, isNdviSnapshot, isCampusLayersSnapshot, type SolarSnapshot } from './shared/snapshots';
 import { useSnapshot } from './useSnapshot';
 
-function pollFeed<T>(load: (signal: AbortSignal) => Promise<T>, apply: (data: T) => void, fail: () => void) {
+const POLL_INTERVAL = 5 * 60 * 1000;
+
+function pollFeed<T>(load: (signal: AbortSignal) => Promise<T>, apply: (data: T) => void, fail: () => void, onDemand?: { active: () => boolean }) {
   const lifetime = new AbortController();
   let pending = false;
+  let refreshAfter = 0;
   const refresh = () => {
-    if (document.hidden || pending) return;
+    if (document.hidden || pending || Date.now() < refreshAfter || onDemand && !onDemand.active()) return;
     pending = true;
     void load(lifetime.signal)
-      .then(data => { if (!lifetime.signal.aborted) apply(data); })
-      .catch(() => { if (!lifetime.signal.aborted) fail(); })
+      .then(data => {
+        if (onDemand) refreshAfter = Date.now() + POLL_INTERVAL - 20000;
+        if (!lifetime.signal.aborted) apply(data);
+      })
+      .catch(() => {
+        if (onDemand) refreshAfter = Date.now() + 30000;
+        if (!lifetime.signal.aborted) fail();
+      })
       .finally(() => { pending = false; });
   };
   refresh();
-  const timer = setInterval(refresh, 300000);
+  const timer = setInterval(refresh, POLL_INTERVAL);
   document.addEventListener('visibilitychange', refresh);
-  return () => {
-    lifetime.abort();
-    clearInterval(timer);
-    document.removeEventListener('visibilitychange', refresh);
+  return {
+    refresh,
+    stop: () => {
+      lifetime.abort();
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    },
   };
 }
 
@@ -882,8 +896,59 @@ function MoveLens({
 }
 
 export function App() {
-  const [l, setL] = useState<L>(() => (navigator.language.startsWith('zh') ? 'zh' : 'en'));
-  const [lens, setLens] = useState<Lens>('today');
+  const [link, setLink] = useState(() => readCampusLink(location.search));
+  const [l, setL] = useState<L>(() => {
+    const language = new URLSearchParams(location.search).get('lang') ?? navigator.language;
+    return language.startsWith('zh') ? 'zh' : 'en';
+  });
+  const [lens, setLens] = useState<Lens>(() => link?.kind === 'destination' ? 'find' : link?.kind === 'field' ? 'twin' : 'today');
+  const exitLink = (next: Lens) => {
+    if (link) {
+      history.pushState({ campusLens: next }, '', campusLinkUrl(null, l));
+      setLink(null);
+      setFocusCoord(null);
+      setVegetationView(next === 'twin' && link.kind === 'field' ? 'repeat' : 'latest');
+    }
+    setLens(next);
+  };
+  const openLink = (next: CampusLink) => {
+    history.replaceState({ campusLens: lens, vegetationView }, '', location.href);
+    history.pushState(null, '', campusLinkUrl(next, l));
+    setLink(next);
+    setFocusCoord(null);
+    setSelectedBuildingId(null);
+    setSelectedNbsId(null);
+    if (next.kind === 'field') {
+      setLens('twin');
+      setVegetationView('repeat');
+      setLayers(previous => new Set([...previous, 'green']));
+    } else {
+      setLens('find');
+    }
+    requestAnimationFrame(() => {
+      const detail = document.querySelector<HTMLElement>('.shared-detail');
+      detail?.focus({ preventScroll: true });
+      detail?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    });
+  };
+  useEffect(() => {
+    const restore = () => {
+      const next = readCampusLink(location.search);
+      setLink(next);
+      setSelectedBuildingId(null);
+      setSelectedNbsId(null);
+      setFocusCoord(null);
+      const language = new URLSearchParams(location.search).get('lang');
+      if (language === 'zh-Hant' || language === 'en') setL(language === 'zh-Hant' ? 'zh' : 'en');
+      const previous = history.state?.campusLens;
+      setLens(next?.kind === 'destination' ? 'find' : next?.kind === 'field' ? 'twin'
+        : previous === 'find' || previous === 'twin' || previous === 'power' || previous === 'move' ? previous : 'today');
+      setVegetationView(next?.kind === 'field' || previous === 'twin' && history.state?.vegetationView === 'repeat' ? 'repeat' : 'latest');
+      if (next?.kind === 'field') setLayers(layers => new Set([...layers, 'green']));
+    };
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
   const [appearance, setAppearance] = useState(initialAppearance);
   const dark = appearance === 'dark';
   const [clock, setClock] = useState(() => taipei(new Date()));
@@ -901,13 +966,13 @@ export function App() {
   const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null);
   const [selectedStopName, setSelectedStopName] = useState<string | null>(null);
   const [portfolioIds, setPortfolioIds] = useState<Set<string>>(() => new Set(LAB_PRESET_IDS));
-  const [focusCoord, setFocusCoord] = useState<{ coord: [number, number]; seq: number; stopRadius?: true } | null>(null);
+  const [focusCoord, setFocusCoord] = useState<{ coord: [number, number]; seq: number; stopRadius?: true; cells?: NonNullable<ReturnType<typeof vegetationPilot>>['cells'] } | null>(null);
   const [query, setQuery] = useState('');
   const campusLayerSnapshot = useSnapshot('/data/campus-layers.json', isCampusLayersSnapshot, lens === 'twin');
   const ndviSnapshot = useSnapshot('/data/ndvi.json', isNdviSnapshot, lens === 'twin');
   const campusLayers = campusLayerSnapshot.data;
   const ndvi = ndviSnapshot.data;
-  const [vegetationView, setVegetationView] = useState<VegetationView>('latest');
+  const [vegetationView, setVegetationView] = useState<VegetationView>(() => link?.kind === 'field' ? 'repeat' : 'latest');
   const [selectedNbsId, setSelectedNbsId] = useState<string | null>(null);
   const [liveSnapshot, setLive] = useState<Live | null>(null);
   const live = useMemo(() => {
@@ -921,11 +986,33 @@ export function App() {
   const [dirAttempt, setDirAttempt] = useState(0);
   const [layers, setLayers] = useState<Set<Layer>>(() => new Set<Layer>(['b3d', 'nbs', 'green', 'water', 'flow']));
   const terrain = useSnapshot('/data/terrain-wetness.json', isTerrainWetnessSnapshot, lens === 'twin' && layers.has('drainage'));
+  const fieldPilot = useMemo(() => vegetationPilot(ndvi), [ndvi]);
+  const field = link?.kind === 'field' && link.id === fieldPilot?.id ? fieldPilot : null;
+  const destination = link?.kind === 'destination' ? DESTINATIONS.find(item => item.id === link.id) : undefined;
+  const destinationEntry = destination && dir?.categories.flatMap(category => category.entries)
+    .find(entry => destinationFor(entry)?.id === destination.id);
+  const destinationFootprint = destinationEntry && campus?.buildings.features.find(f => f.properties.id === destination.footprint);
+  useEffect(() => {
+    const coord = field?.coord ?? (destinationFootprint && polygonCentroid(destinationFootprint.geometry.coordinates[0]));
+    if (coord) setFocusCoord(prev => ({ coord, seq: (prev?.seq ?? 0) + 1, cells: field?.cells }));
+  }, [field, destinationFootprint]);
+  const showPlaceOrFieldMissing = link?.kind === 'destination'
+    ? !destination || !!dir && !destinationEntry
+    : link?.kind === 'field' && !!ndvi && !field;
+  const libraryDock = live?.docks.data.find(dock => dock.id === '500304001');
   const toggleLayer = (k: Layer) => setLayers(prev => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
 
   useEffect(() => {
     document.documentElement.lang = l === 'en' ? 'en' : 'zh-Hant';
   }, [l]);
+
+  const needsDocks = lens === 'today' || lens === 'twin' || lens === 'move' || destination?.id === 'library';
+  const dockConsumer = useRef(needsDocks);
+  const refreshDocks = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    dockConsumer.current = needsDocks;
+    if (needsDocks) refreshDocks.current?.();
+  }, [needsDocks]);
 
   // Each feed can render as soon as it arrives and has its own request deadline.
   useEffect(() => {
@@ -949,13 +1036,14 @@ export function App() {
       stationAqi: prev?.stationAqi && { data: null, meta: { ...prev.stationAqi.meta, tier: 'unavailable' } },
     })));
     const stopDocks = pollFeed(async signal => {
-      const rows = await fetchFeed<unknown[]>('https://apis.youbike.com.tw/json/station-yb2.json', signal);
+      const rows = await fetchFeed<unknown[]>('https://apis.youbike.com.tw/json/station-yb2.json', signal, undefined, 15000);
       if (!Array.isArray(rows)) throw new Error('Invalid YouBike feed');
       const data = parseYouBike(rows);
       return data.length
         ? { data, meta: { ...emptyDocks.meta, tier: 'live' as const, asOf: latestObservation(data) } }
         : emptyDocks;
-    }, applyDocks, () => applyDocks(emptyDocks));
+    }, applyDocks, () => applyDocks(emptyDocks), { active: () => dockConsumer.current });
+    refreshDocks.current = stopDocks.refresh;
     const stopNews = pollFeed(async signal => {
       const result = await fetchFeed<NewsPayload>('/api/news', signal);
       if (!Array.isArray(result?.items) || !isMeta(result.meta) ||
@@ -967,7 +1055,12 @@ export function App() {
         isRecent(result.meta.asOf, now, 60 * 60e3) ? 'live' : 'stale';
       return { items, meta: { ...result.meta, tier }, stats: summarizeNews(items, now) } satisfies NewsPayload;
     }, setNews, () => setNews(prev => prev && { ...prev, meta: { ...prev.meta, tier: 'stale' } }));
-    return () => { stopRoad(); stopDocks(); stopNews(); };
+    return () => {
+      refreshDocks.current = null;
+      stopRoad.stop();
+      stopDocks.stop();
+      stopNews.stop();
+    };
   }, []);
 
   const selectNbs = (id: string) => {
@@ -978,8 +1071,8 @@ export function App() {
     revealInspector();
   };
   const twin = useMemo(
-    () => ({ campusLayers, eco, ndvi, terrain, vegetationView, live, nbs, selectedNbsId, onSelectNbs: selectNbs, layers }),
-    [campusLayers, eco, ndvi, terrain, vegetationView, live, nbs, selectedNbsId, layers],
+    () => ({ campusLayers, eco, ndvi, terrain, vegetationView, fieldCells: field?.cells, live, nbs, selectedNbsId, onSelectNbs: selectNbs, layers }),
+    [campusLayers, eco, ndvi, terrain, vegetationView, field, live, nbs, selectedNbsId, layers],
   );
 
   useEffect(() => {
@@ -1012,7 +1105,7 @@ export function App() {
         e.preventDefault();
         if (searchInput) searchInput.focus();
         else {
-          setLens('find');
+          document.getElementById('lens-tab-find')?.click();
           requestAnimationFrame(() => document.querySelector<HTMLInputElement>('input.search.find')?.focus());
         }
       } else if (e.key === 'Escape' && !e.altKey) {
@@ -1037,10 +1130,12 @@ export function App() {
       if (!bulletin) throw new Error('Invalid Today bulletin');
       return bulletin;
     }, j => { setToday(j); setTodayErr(false); }, () => setTodayErr(true));
-    return stopToday;
+    return stopToday.stop;
   }, []);
 
+  const needsDirectory = lens === 'find' || lens === 'twin' || selectedBuildingId !== null;
   useEffect(() => {
+    if (!needsDirectory || dir) return;
     const controller = new AbortController();
     void fetchFeed<unknown>('/data/directory.json', controller.signal, dirAttempt ? 'no-cache' : undefined)
       .then(data => {
@@ -1049,7 +1144,7 @@ export function App() {
       })
       .catch(() => { if (!controller.signal.aborted) setDirStatus('error'); });
     return () => controller.abort();
-  }, [dirAttempt]);
+  }, [dir, dirAttempt, needsDirectory]);
 
   // On phone the map sits under the panel: bring it into view so the action has visible feedback.
   // A tap on the phone map opens the inspector far up the panel: bring it into view so the tap visibly does something.
@@ -1146,7 +1241,7 @@ export function App() {
             lens={lens}
             l={l}
             campus={campus}
-            selectedBuildingId={selectedBuildingId}
+            selectedBuildingId={selectedBuildingId ?? destinationFootprint?.properties.id ?? null}
             onSelectBuilding={id => {
               setSelectedNbsId(null);
               if (id === selectedBuildingId) revealInspector();
@@ -1161,6 +1256,14 @@ export function App() {
           />
         </Suspense>
       </MapBoundary>
+      {field && <div className="chips field-controls" role="group" aria-label={l === 'en' ? 'Compare satellite passes' : '比較衛星影像'}>
+        {([['earlier', field.scenes[1].date], ['latest', field.scenes[0].date], ['repeat', l === 'en' ? 'Both passes' : '兩次皆下降']] as const).map(([view, label]) =>
+          <button key={view} aria-pressed={vegetationView === view} onClick={() => {
+            setVegetationView(view);
+            if (!layers.has('green')) setLayers(previous => new Set([...previous, 'green']));
+          }}>{label}</button>
+        )}
+      </div>}
       {lens === 'twin' && (
         <div className="chips" role="group" aria-label={l === 'en' ? 'Map layers' : '圖層'}>
           {LAYERS.map(layer => (
@@ -1184,7 +1287,11 @@ export function App() {
           <div className="brand">中央大學 <span>NCU Twin</span></div>
           <div>
             <span className="clock">{clock.date} {clock.hm} TPE</span>
-            <button className="lang" onClick={() => setL(l === 'en' ? 'zh' : 'en')} aria-label={l === 'en' ? 'Switch to Traditional Chinese' : '切換英文'}>
+            <button className="lang" onClick={() => {
+              const next = l === 'en' ? 'zh' : 'en';
+              if (link) history.replaceState(history.state, '', campusLinkUrl(link, next));
+              setL(next);
+            }} aria-label={l === 'en' ? 'Switch to Traditional Chinese' : '切換英文'}>
               {l === 'en' ? <><b>EN</b> / 中</> : <>EN / <b>中</b></>}
             </button>
             <button
@@ -1213,11 +1320,11 @@ export function App() {
               : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : null;
             if (next === null) return;
             e.preventDefault();
-            setLens(tabs[next]);
+            if (tabs[next] !== lens) exitLink(tabs[next]);
             document.getElementById(`lens-tab-${tabs[next]}`)?.focus();
           }}>
             {tabs.map((k, i) => (
-              <button key={k} id={`lens-tab-${k}`} role="tab" tabIndex={lens === k ? 0 : -1} aria-controls={`lens-panel-${k}`} aria-keyshortcuts={`Alt+${i + 1}`} aria-selected={lens === k} onClick={() => setLens(k)}>
+              <button key={k} id={`lens-tab-${k}`} role="tab" tabIndex={lens === k ? 0 : -1} aria-controls={`lens-panel-${k}`} aria-keyshortcuts={`Alt+${i + 1}`} aria-selected={lens === k} onClick={() => { if (k !== lens) exitLink(k); }}>
                 {tr(k, l)}
               </button>
             ))}
@@ -1294,6 +1401,24 @@ export function App() {
           <div key={k} id={`lens-panel-${k}`} role="tabpanel" aria-labelledby={`lens-tab-${k}`} hidden />
         ))}
         <div id={`lens-panel-${lens}`} role="tabpanel" aria-labelledby={`lens-tab-${lens}`}>
+        {showPlaceOrFieldMissing && <p className="note" role="status">{link?.kind === 'field'
+          ? (l === 'en' ? 'This field card belongs to an unavailable satellite edition.' : '此現勘卡使用的衛星影像版本已無法取得。')
+          : (l === 'en' ? 'This destination link is unavailable. Search the official directory below.' : '此目的地連結無法使用。請搜尋下方官方名錄。')}</p>}
+        {link && destinationEntry && <DestinationDetails link={link} entry={destinationEntry} mapAvailable={!!destinationFootprint}
+          l={l} onClose={() => exitLink('find')} onMap={trigger => {
+            setSelectedBuildingId(null);
+            if (destinationFootprint) setFocusCoord(prev => ({
+              coord: polygonCentroid(destinationFootprint.geometry.coordinates[0]), seq: (prev?.seq ?? 0) + 1,
+            }));
+            showMap(trigger);
+          }}
+          dock={libraryDock ? { ...libraryDock, time: taipei(new Date(libraryDock.at)).hm } : null} />}
+        {field && <FieldDetails area={field} l={l} onClose={() => exitLink('twin')} onMap={trigger => {
+          setFocusCoord(previous => ({ coord: field.coord, cells: field.cells, seq: (previous?.seq ?? 0) + 1 }));
+          if (!layers.has('green')) setLayers(previous => new Set([...previous, 'green']));
+          showMap(trigger);
+        }} />}
+
         {lens === 'today' && (
           <TodayLens t={today} err={todayErr} campus={campus} live={live} news={news} onSelectBuilding={focusBuilding} l={l} />
         )}
@@ -1307,6 +1432,8 @@ export function App() {
         {lens === 'twin' && nbsSnapshot.error && <SnapshotNotice message={['Nature-based solutions survey unavailable.', '自然解方調查暫時無法載入。']} retry={nbsSnapshot.retry} l={l} />}
         {lens === 'twin' && (
           <TwinLens
+            fieldPilot={fieldPilot}
+            onOpenField={id => openLink({ kind: 'field', id })}
             eco={eco}
             campusLayers={campusLayers}
             layerError={campusLayerSnapshot.error}
@@ -1330,6 +1457,7 @@ export function App() {
         {lens === 'find' && (
           <FindLens
             dir={dir} status={dirStatus}
+            onOpenDestination={id => openLink({ kind: 'destination', id })}
             hasFootprint={id => campus?.buildings.features.some(f => f.properties.id === id) === true}
             onRetry={() => { setDirStatus('retrying'); setDirAttempt(n => n + 1); }}
             onFocusBuilding={(id, trigger) => { focusBuilding(id); showMap(trigger); }}

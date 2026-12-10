@@ -97,3 +97,11 @@ node pipeline/terrain-wetness.mjs /tmp/ncu-glo30.tif 2026-12-08
 The terrain cook checks the reviewed tile hash and GeoTIFF sample registration.
 Use the actual processing date for a newly produced snapshot. The two layers
 credit OpenStreetMap contributors and the Copernicus WorldDEM-30 providers.
+
+## Share a destination or field check
+
+Find offers destination cards for the [Main Library](https://ncu.nonarkara.org/?place=library&lang=en) and [Office of International Affairs](https://ncu.nonarkara.org/?place=international-affairs&lang=en). Use Copy link to share the selected language. The building name and official page are available without the map. The office publishes its [first-floor location](https://oia.ncu.edu.tw/), and NCU lists the [Library YouBike station](https://admission.ncu.edu.tw/p/412-1024-2400.php).
+
+In Twin, select Repeat change and open the largest field-check group. Compare the dated passes in the controls below the map. Print the field card to take the source-cell sketch, reference coordinate, and observation dates on site. The shared link identifies the scene edition and exact group outline. A replaced edition gives an unavailable card message. The card marks a candidate for a ground observation.
+
+The directory loads when a view needs it. YouBike uses the existing source for Today, Twin, Move, and the Library destination. Returning to a tab inside its normal refresh interval reuses the reading while it is current.

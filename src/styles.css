@@ -442,3 +442,23 @@ details.cat[open] summary::after { content: '⌄'; }
 .inspector:focus { outline: none; }
 .inspector:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 @media (pointer: coarse) { .inline-jump { min-width: 24px; justify-content: center; } }
+
+.shared-detail { padding-block: 10px; border-bottom: 1px solid var(--line-hi); }
+.shared-detail h1 { margin: 0 0 4px; font-size: var(--t-kpi); }
+.shared-detail p { margin-block: 4px; }
+.shared-actions { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
+.shared-actions button, .shared-actions a { min-height: 32px; display: inline-flex; align-items: center; }
+.shared-detail a { color: var(--medici-ink); }
+.field-show-map { min-height: 32px; }
+.share-url { width: 100%; min-width: 0; font-size: 16px; }
+.field-figure { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; margin: 8px 0; }
+.field-figure figcaption { overflow-wrap: anywhere; }
+.field-sketch { width: 122px; height: 79px; }
+@media print {
+  .app:has(.field-detail) > :not(.panel),
+  .app:has(.field-detail) .panel > :not(#lens-panel-twin),
+  .app:has(.field-detail) #lens-panel-twin > :not(.field-detail),
+  .field-detail .shared-actions, .field-show-map { display: none !important; }
+  .field-detail, .field-detail .meta, .field-detail a { color: #111 !important; }
+  .field-sketch { width: 244px; height: 158px; }
+}

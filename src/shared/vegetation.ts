@@ -1,9 +1,9 @@
 import type { Feature, Polygon } from 'geojson';
 import { polygonCentroid } from './campus';
 
-type RepeatCell = Feature<Polygon, { repeated?: 'higher' | 'lower' | 'other' | null }>;
+export type RepeatCell = Feature<Polygon, { repeated?: 'higher' | 'lower' | 'other' | null }>;
 
-export function repeatedVegetationAreas(cells: RepeatCell[]) {
+export function repeatedVegetationAreas<T extends RepeatCell>(cells: T[]) {
   const losses = cells.filter(cell => cell.properties.repeated === 'lower');
   const edges = new Map<string, number>();
   const adjacent = losses.map(() => new Set<number>());
@@ -38,8 +38,19 @@ export function repeatedVegetationAreas(cells: RepeatCell[]) {
     // Center the camera on a real member cell, including for irregularly shaped areas.
     const representative = group.reduce((best, index) => adjacent[index].size > adjacent[best].size ? index : best, i);
     const coord = polygonCentroid(losses[representative].geometry.coordinates[0]);
-    areas.push({ cellCount: group.length, coord });
+    areas.push({ cellCount: group.length, coord, cells: group.map(index => losses[index]) });
   }
 
   return areas.sort((a, b) => b.cellCount - a.cellCount || b.coord[1] - a.coord[1] || a.coord[0] - b.coord[0]);
+}
+
+/** Bind a field link to the source edition and the exact sampled outline. */
+export function fieldAreaId(scenes: string[], threshold: number, cells: RepeatCell[]) {
+  const rings = cells.map(cell => JSON.stringify(cell.geometry.coordinates)).sort();
+  const edition = JSON.stringify([scenes, threshold, rings]);
+  let hash = 2166136261;
+  for (let i = 0; i < edition.length; i++) {
+    hash = Math.imul(hash ^ edition.charCodeAt(i), 16777619);
+  }
+  return `ndvi-${(hash >>> 0).toString(36)}`;
 }
