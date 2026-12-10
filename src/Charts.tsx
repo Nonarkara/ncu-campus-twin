@@ -15,8 +15,7 @@ export function HourlyStrip({
   l: 'en' | 'zh';
 }) {
   if (!hourly.length) return null;
-  const W = 368, H = 76, padL = 26, padR = 6, padT = 8, padB = 16;
-  const plotW = W - padL - padR;
+  const W = 360, H = 52, padT = 4, padB = 2;
   const plotH = H - padT - padB;
 
   const vals = hourly.map(h =>
@@ -38,66 +37,77 @@ export function HourlyStrip({
     : null;
 
   const yOf = (v: number) => padT + plotH - ((v - rawMin) / (maxV - rawMin)) * plotH;
-  const stepX = plotW / Math.max(1, hourly.length - 1);
-  const barW = Math.max(3, (plotW / hourly.length) - 2);
+  const stepX = W / Math.max(1, hourly.length - 1);
+  const barW = Math.max(3, (W / hourly.length) - 2);
 
   const isLine = metric === 'temp';
   const pathD = isLine
-    ? hourly.map((_, i) => `${i === 0 ? 'M' : 'L'}${(padL + i * stepX).toFixed(1)},${yOf(vals[i]).toFixed(1)}`).join(' ')
+    ? hourly.map((_, i) => `${i === 0 ? 'M' : 'L'}${(i * stepX).toFixed(1)},${yOf(vals[i]).toFixed(1)}`).join(' ')
     : '';
 
   const unit = metric === 'ghi' ? 'W/m²' : metric === 'precip' ? 'mm' : metric === 'temp' ? '°C' : 'm/s';
   const ticks = [0, 6, 12, 18, hourly.length - 1].filter((v, i, a) => v < hourly.length && a.indexOf(v) === i);
 
   return (
-    <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={l === 'en' ? `24-hour ${metric} forecast` : `未來 24 小時預報`}>
-      <line x1={padL} y1={padT} x2={W - padR} y2={padT} stroke="var(--line)" />
-      <line x1={padL} y1={padT + plotH} x2={W - padR} y2={padT + plotH} stroke="var(--line-hi)" />
-      <text x={padL - 4} y={padT + 4} textAnchor="end" className="ax">{maxV}</text>
-      <text x={padL - 4} y={padT + plotH} textAnchor="end" className="ax">{rawMin}</text>
-      <text x={W - padR} y={padT + 4} textAnchor="end" className="ax">{unit}</text>
+    <div className="hourly-chart" role="img" aria-label={l === 'en' ? `24-hour ${metric} forecast` : `未來 24 小時預報`}>
+      <div className="hourly-y" aria-hidden="true">
+        <span>{maxV}</span>
+        <span>{rawMin}</span>
+      </div>
+      <div className="hourly-plot-wrap">
+        <span className="hourly-unit" aria-hidden="true">{unit}</span>
+        <svg className="chart-plot" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+          <line x1={0} y1={padT} x2={W} y2={padT} stroke="var(--line)" vectorEffect="non-scaling-stroke" />
+          <line x1={0} y1={padT + plotH} x2={W} y2={padT + plotH} stroke="var(--line-hi)" vectorEffect="non-scaling-stroke" />
 
-      {threshold !== null && threshold <= maxV && threshold >= rawMin && (
-        <line
-          x1={padL} y1={yOf(threshold)} x2={W - padR} y2={yOf(threshold)}
-          stroke="var(--amber)" strokeWidth="1" strokeDasharray="3 2" opacity="0.7"
-        />
-      )}
-
-      {isLine ? (
-        <path d={pathD} fill="none" stroke="var(--ink)" strokeWidth="1.5" />
-      ) : (
-        hourly.map((h, i) => {
-          const v = vals[i];
-          const x = padL + (i / hourly.length) * plotW;
-          if (metric === 'ghi' && h.ghi === null) {
-            return <line key={h.time} x1={x + 2} x2={x + barW - 2} y1={padT + plotH - 4}
-              y2={padT + plotH - 4} stroke="var(--dim)" strokeDasharray="2 2">
-              <title>{h.hm} · {l === 'en' ? 'Irradiance unavailable' : '無日照資料'}</title>
-            </line>;
-          }
-          const y = yOf(v);
-          const bh = Math.max(0, padT + plotH - y);
-          const hot = threshold !== null && v >= threshold; // amber only past a rule threshold, never for 'sunny'
-          return (
-            <rect
-              key={h.time}
-              x={x}
-              y={y}
-              width={barW}
-              height={bh}
-              fill={hot ? 'var(--amber)' : 'var(--chart-bar)'}
+          {threshold !== null && threshold <= maxV && threshold >= rawMin && (
+            <line
+              x1={0} y1={yOf(threshold)} x2={W} y2={yOf(threshold)}
+              stroke="var(--amber)" strokeWidth="1" strokeDasharray="3 2" opacity="0.7"
+              vectorEffect="non-scaling-stroke"
             />
-          );
-        })
-      )}
+          )}
 
-      {ticks.map(i => (
-        <text key={hourly[i].hm} x={padL + (i / Math.max(1, hourly.length - 1)) * plotW} y={H - 2} textAnchor={i === 0 ? 'start' : i === hourly.length - 1 ? 'end' : 'middle'} className="ax">
-          {hourly[i].hm.slice(0, 2)}h
-        </text>
-      ))}
-    </svg>
+          {isLine ? (
+            <path d={pathD} fill="none" stroke="var(--ink)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+          ) : (
+            hourly.map((h, i) => {
+              const v = vals[i];
+              const x = (i / hourly.length) * W;
+              if (metric === 'ghi' && h.ghi === null) {
+                return <line key={h.time} x1={x + 2} x2={x + barW - 2} y1={padT + plotH - 4}
+                  y2={padT + plotH - 4} stroke="var(--dim)" strokeDasharray="2 2" vectorEffect="non-scaling-stroke">
+                  <title>{h.hm} · {l === 'en' ? 'Irradiance unavailable' : '無日照資料'}</title>
+                </line>;
+              }
+              const y = yOf(v);
+              const bh = Math.max(0, padT + plotH - y);
+              const hot = threshold !== null && v >= threshold; // amber only past a rule threshold, never for 'sunny'
+              return (
+                <rect
+                  key={h.time}
+                  x={x}
+                  y={y}
+                  width={barW}
+                  height={bh}
+                  fill={hot ? 'var(--amber)' : 'var(--chart-bar)'}
+                />
+              );
+            })
+          )}
+        </svg>
+        <div className="headway-ticks hourly-x" aria-hidden="true">
+          {ticks.map(i => (
+            <span
+              key={hourly[i].hm}
+              style={{ left: `${(i / Math.max(1, hourly.length - 1)) * 100}%` }}
+            >
+              {hourly[i].hm.slice(0, 2)}h
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 

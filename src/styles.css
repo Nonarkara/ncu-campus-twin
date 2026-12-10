@@ -171,6 +171,15 @@ button { cursor: pointer; }
 .chart { display: block; width: 100%; height: auto; margin-top: 6px; }
 .chart .ax { fill: var(--dim); font-size: var(--t-micro); font-family: var(--f); }
 .chart .ax.accent { fill: var(--amber); }
+.hourly-chart { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 6px; margin-top: 6px; font-size: var(--t-micro); color: var(--dim); }
+.hourly-y { display: flex; flex-direction: column; justify-content: space-between; text-align: right; line-height: 1; height: 52px; padding: 2px 0; }
+.hourly-plot-wrap { position: relative; min-width: 0; }
+.hourly-unit { position: absolute; top: 0; right: 0; line-height: 1; background: var(--bg); padding-left: 4px; pointer-events: none; }
+.chart-plot { display: block; width: 100%; height: 52px; }
+.hourly-x { margin-top: 2px; }
+.hourly-x span { position: absolute; top: 0; transform: translateX(-50%); }
+.hourly-x span:first-child { transform: none; }
+.hourly-x span:last-child { transform: translateX(-100%); }
 .headway { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 8px; margin-top: 6px; font-size: var(--t-micro); color: var(--dim); }
 .headway-row { display: contents; }
 .headway-row > span { align-self: center; }
@@ -427,7 +436,7 @@ details.cat[open] summary::after { content: '⌄'; }
   .steady { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
   .anchors { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .news-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
-  .chart { max-width: 460px; }
+  #lens-panel-power .strip-box, #lens-panel-power .chart { max-width: 460px; }
 }
 .nbs-note { color: var(--dim); }
 .inspector:focus { outline: none; }
