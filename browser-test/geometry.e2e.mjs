@@ -102,6 +102,27 @@ test.describe('1024 px desktop Twin with news', () => {
     await checkMap(page, true);
     await checkWidth(page);
   });
+
+  test('keeps the map budget with field comparison, ticker, district and drainage', async ({ page }) => {
+    const now = new Date().toISOString();
+    await openCampus(page, {
+      meta: { source: 'Fixture News', tier: 'live', asOf: now },
+      items: [{ id: 'campus-article', scope: 'ncu', topic: 'campus', lang: 'en', source: 'Fixture News',
+        title: 'Published campus news', url: 'https://www.ncu.edu.tw/', firstSeenAt: now, publishedAt: now }],
+    });
+    await page.locator('#lens-tab-twin').click();
+    await page.getByRole('button', { name: 'Repeat change' }).click();
+    await page.getByRole('button', { name: 'Open field card for largest area' }).click();
+    await expect(page.locator('.field-detail').getByRole('group', { name: 'Compare satellite passes' })).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Compare satellite passes' })).toHaveCount(1);
+    await expect(page.getByRole('region', { name: 'NCU news wire' })).toBeVisible();
+    await page.locator('#twin-layer-drainage').click();
+    await page.locator('#twin-layer-district').click();
+    await expect(page.getByRole('link', { name: 'Method and credits' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'OSM district boundary' })).toBeVisible();
+    await checkMap(page, true);
+    await checkWidth(page);
+  });
 });
 
 test.describe('820 px tablet single-column panel', () => {

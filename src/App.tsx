@@ -1232,6 +1232,16 @@ export function App() {
   const tabs = useMemo(() => (['today', 'twin', 'power', 'move', 'find'] as Lens[]), []);
 
   const mapFirst = lens === 'today' || lens === 'twin';
+  const fieldControls = field && (
+    <div className="chips field-controls" role="group" aria-label={l === 'en' ? 'Compare satellite passes' : '比較衛星影像'}>
+      {([['earlier', field.scenes[1].date], ['latest', field.scenes[0].date], ['repeat', l === 'en' ? 'Both passes' : '兩次皆下降']] as const).map(([view, label]) =>
+        <button key={view} aria-pressed={vegetationView === view} onClick={() => {
+          setVegetationView(view);
+          if (!layers.has('green')) setLayers(previous => new Set([...previous, 'green']));
+        }}>{label}</button>
+      )}
+    </div>
+  );
   const mapRegion = (
     <div key="map" className="map-col" id="map-region" tabIndex={-1} role="region" aria-label={l === 'en' ? 'Campus map' : '校園地圖'}>
       <MapBoundary l={l}>
@@ -1256,14 +1266,7 @@ export function App() {
           />
         </Suspense>
       </MapBoundary>
-      {field && <div className="chips field-controls" role="group" aria-label={l === 'en' ? 'Compare satellite passes' : '比較衛星影像'}>
-        {([['earlier', field.scenes[1].date], ['latest', field.scenes[0].date], ['repeat', l === 'en' ? 'Both passes' : '兩次皆下降']] as const).map(([view, label]) =>
-          <button key={view} aria-pressed={vegetationView === view} onClick={() => {
-            setVegetationView(view);
-            if (!layers.has('green')) setLayers(previous => new Set([...previous, 'green']));
-          }}>{label}</button>
-        )}
-      </div>}
+      {fieldControls}
       {lens === 'twin' && (
         <div className="chips" role="group" aria-label={l === 'en' ? 'Map layers' : '圖層'}>
           {LAYERS.map(layer => (
@@ -1417,7 +1420,7 @@ export function App() {
           setFocusCoord(previous => ({ coord: field.coord, cells: field.cells, seq: (previous?.seq ?? 0) + 1 }));
           if (!layers.has('green')) setLayers(previous => new Set([...previous, 'green']));
           showMap(trigger);
-        }} />}
+        }}>{fieldControls}</FieldDetails>}
 
         {lens === 'today' && (
           <TodayLens t={today} err={todayErr} campus={campus} live={live} news={news} onSelectBuilding={focusBuilding} l={l} />

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { campusLinkUrl, type CampusLink, type LinkLanguage } from './shared/campus-links';
 import type { Entry } from './shared/directory';
 import type { vegetationPilot } from './TwinLens';
@@ -95,8 +95,9 @@ function FieldSketch({ area, l }: { area: FieldArea; l: L }) {
     aria-label={l === 'en' ? 'North-up diagram of the selected cells, 20 metres per cell' : '現勘網格示意圖，上方為北，每格 20 公尺'} />;
 }
 
-export function FieldDetails({ area, onMap, onClose, l }: {
+export function FieldDetails({ area, onMap, onClose, l, children }: {
   area: FieldArea;
+  children: ReactNode;
   onClose: () => void;
   onMap: (trigger: HTMLButtonElement) => void; l: L;
 }) {
@@ -106,6 +107,7 @@ export function FieldDetails({ area, onMap, onClose, l }: {
     <h1 id="field-title">{en ? 'Vegetation field check' : '植被現勘'}</h1>
     <p>{en ? `${area.cellCount} cells · ~${(area.cellCount * 0.04).toFixed(2)} ha of sampled grid`
       : `${area.cellCount} 個網格・取樣範圍約 ${(area.cellCount * 0.04).toFixed(2)} 公頃`}</p>
+    {children}
     <button className="inline-jump field-show-map" onClick={event => onMap(event.currentTarget)}>{en ? 'Show map' : '顯示地圖'} ›</button>
     <figure className="field-figure">
       <FieldSketch area={area} l={l} />
@@ -116,6 +118,7 @@ export function FieldDetails({ area, onMap, onClose, l }: {
         {en ? 'Comparison scenes' : '比較影像'}{' '}
         <a href={earlier.sourceUrl}>{earlier.date}</a>{' / '}
         <a href={latest.sourceUrl}>{latest.date}</a>
+        <br />{en ? 'Pale cells = other changes. Blank = no comparison.' : '淺色網格＝其他變化。空白＝無可比資料。'}
         <br />{en ? 'NDVI fell by at least' : '兩次比較的 NDVI 降幅皆達'}{' '}{area.threshold}{en ? ' in each comparison.' : '。'}
       </figcaption>
     </figure>
