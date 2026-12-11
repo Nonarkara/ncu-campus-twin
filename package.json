@@ -1,6 +1,6 @@
 {
   "name": "ncu-campus-twin",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "private": true,
   "type": "module",
   "scripts": {
@@ -16,12 +16,14 @@
     "test": "vitest run",
     "test:browser": "playwright test",
     "worker:dev": "wrangler dev",
-    "deploy": "npm run check:all && wrangler deploy",
+    "deploy": "node tools/require-release-head.mjs && npm run check:all && node tools/require-release-head.mjs && wrangler deploy",
     "solar-season": "node pipeline/solar-season.mjs",
     "check:slop": "node .non-slop/bin/non-slop.mjs scan . --baseline non-slop-baseline.json --fail-on=P1",
     "check:slop:fixture": "node tools/slop-check.mjs --fixture",
     "check:all": "npm test && npm run build && npm run check:slop && npm run check:slop:fixture && npm run test:browser",
-    "check": "npm run check:slop"
+    "check": "npm run check:slop",
+    "verify:release": "node tools/verify-release.mjs",
+    "bench:arrival": "node tools/arrival-timing.mjs"
   },
   "dependencies": {
     "maplibre-gl": "^6.19.0",

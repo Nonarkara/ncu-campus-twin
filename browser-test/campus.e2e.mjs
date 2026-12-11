@@ -413,6 +413,51 @@ test('opens a dated field card from a fresh URL and rejects an obsolete edition'
   await expect(card).toHaveCount(0);
 });
 
+test('serves localized field downloads and keeps the original edition after a refresh', async ({ page }) => {
+  const field = '/?field=ndvi-1fg0ttv';
+  const pdf = '/field/ndvi-1fg0ttv';
+  const requestedPdfs = [];
+  page.on('request', request => { if (request.url().endsWith('.pdf')) requestedPdfs.push(request.url()); });
+  await page.goto(field + '&lang=zh-Hant');
+  const active = page.getByRole('region', { name: '植被現勘', exact: true });
+  const download = active.getByRole('link', { name: '下載 PDF' });
+  await expect(download).toHaveAttribute('href', pdf + '/zh-Hant.pdf');
+  expect(requestedPdfs).toEqual([]);
+  const downloaded = page.waitForEvent('download');
+  await download.click();
+  expect((await downloaded).suggestedFilename()).toBe('NCU-ndvi-1fg0ttv-zh-Hant.pdf');
+
+  const ndvi = JSON.parse(readFileSync(new URL('../public/data/ndvi.json', import.meta.url)));
+  ndvi.meta.repeatScene.id = 'fixture-next-edition';
+  await page.route('**/data/ndvi.json', route => route.fulfill({ json: ndvi }));
+  let releaseMap;
+  const mapGate = new Promise(resolve => { releaseMap = resolve; });
+  await page.route('**/src/CampusMap.tsx*', async route => {
+    await mapGate;
+    await route.continue();
+  });
+  const archive = page.getByRole('region', { name: 'Archived vegetation field check' });
+  try {
+    await page.goto(field + '&lang=en', { waitUntil: 'domcontentloaded' });
+    const shell = page.locator('#map.map-loading');
+    await expect(shell).toBeVisible();
+    await expect(archive.getByText('Comparison scenes 2026-11-05 / 2026-11-17')).toBeVisible();
+    const mapBox = await shell.boundingBox();
+    const archiveBox = await archive.boundingBox();
+    expect(mapBox.height).toBeGreaterThanOrEqual(506);
+    expect(archiveBox.y).toBeGreaterThanOrEqual(mapBox.y + mapBox.height);
+  } finally {
+    releaseMap();
+  }
+  const archiveDownload = archive.getByRole('link', { name: 'Download PDF' });
+  await expect(archiveDownload).toHaveAttribute('href', pdf + '/en.pdf');
+  expect((await archiveDownload.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await expect(page.getByRole('group', { name: 'Compare satellite passes' })).toHaveCount(0);
+  const response = await page.request.get(pdf + '/en.pdf');
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type']).toMatch(/application\/pdf/);
+});
+
 test('loads the directory on demand and skips redundant YouBike downloads when returning', async ({ page }) => {
   let dockRequests = 0;
   let directoryRequests = 0;

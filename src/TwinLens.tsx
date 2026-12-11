@@ -3,6 +3,7 @@
 import { STUDENT_HEIGHT, STUDENT_LIMIT, WALK_SPEED, type CampusLayers } from './shared/campus-layers';
 import { Fragment, useMemo } from 'react';
 import { repeatedVegetationAreas, fieldAreaId } from './shared/vegetation';
+import { archivedFieldReference, findFieldEdition } from './shared/field-editions';
 import type { Meta } from './shared/today';
 import type { Live } from './shared/live';
 import { SLOW_KMH, DOCK_EN } from './shared/live';
@@ -91,10 +92,11 @@ export function vegetationPilot(ndvi: Ndvi | null) {
     return r != null && r <= -threshold && d <= -threshold;
   })) return null;
   const scenes = [meta.scenes[0], meta.repeatScene, meta.scenes[1]];
-  return {
-    ...area, scenes, threshold: meta.threshold,
-    id: fieldAreaId(scenes.map(scene => scene.id), meta.threshold, area.cells),
-  };
+  const id = fieldAreaId(scenes.map(scene => scene.id), threshold, area.cells);
+  const edition = findFieldEdition(id);
+  const coord = edition ? archivedFieldReference(edition, scenes, threshold, area.cells) : area.coord;
+  if (!coord) return null;
+  return { ...area, coord, scenes, threshold, id, edition };
 }
 
 export function TwinLens({ fieldPilot, onOpenField, eco, campusLayers, layerError, onRetryLayers, ndvi, terrain, vegetationView, onVegetationView, live, campus, dir, nbs, selectedNbsId, onSelectNbs, layers, onFocusCoord, onShowMap, l }: {
@@ -185,7 +187,7 @@ export function TwinLens({ fieldPilot, onOpenField, eco, campusLayers, layerErro
         </div>
       )}
       {vegetationView === 'repeat' && layers.has('green') && inspectionAreas.length > 0 && (
-        <section aria-label={l === 'en' ? 'Vegetation field checks' : '植被現勘'}>
+        <section aria-label={l === 'en' ? 'Vegetation field checks' : '植被現勘清單'}>
           <h2 className="h">{l === 'en' ? 'Field checks · repeated decline' : '現勘重點・重複下降'}</h2>
           <ul className="steady inspection-areas">
             {inspectionAreas.map(area => (
