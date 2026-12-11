@@ -428,7 +428,7 @@ details.cat[open] summary::after { content: '⌄'; }
 }
 
 /* audit 2026-12-09 */
-@media (max-width: 359px) { .brand span { display: none; } }   /* 320 px: brand and EN/中 each wrapped */
+@media (max-width: 359px) { .bar .brand span { display: none; } }   /* 320 px: brand and EN/中 each wrapped */
 p.map-loading { position: absolute; left: 12px; bottom: 12px; margin: 0; font-size: var(--t-micro); color: var(--dim); pointer-events: none; }
 
 /* Tablet / medium single-column band (560–899 px): prevent 788 px stretched rows and oversized SVG charts (MSH-02 / MSH-03). */
