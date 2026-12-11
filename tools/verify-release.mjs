@@ -57,11 +57,11 @@ for (const engine of [chromium, webkit]) {
     };
 
     await go('/?place=library&lang=en');
-    await page.getByRole('heading', { name: 'Library', exact: true }).waitFor();
-    await page.getByText('Main Library', { exact: true }).waitFor();
+    const library = page.getByRole('region', { name: 'Library', exact: true });
+    await library.getByText('Main Library', { exact: true }).waitFor();
     await go('/?place=international-affairs&lang=zh-Hant');
-    await page.getByRole('heading', { name: '國際事務處', exact: true }).waitFor();
-    await page.getByText('教學研究大樓一樓', { exact: true }).waitFor();
+    const office = page.getByRole('region', { name: '國際事務處', exact: true });
+    await office.getByText('教學研究大樓一樓', { exact: true }).waitFor();
 
     for (const edition of editions) {
       for (const language of ['en', 'zh-Hant']) {
