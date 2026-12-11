@@ -105,3 +105,14 @@ Find offers destination cards for the [Main Library](https://ncu.nonarkara.org/?
 In Twin, select Repeat change and open the largest field-check group. Compare the dated passes beside the field card on desktop or below the map on a phone. Print the field card to take the source-cell sketch, reference coordinate, and observation dates on site. The shared link identifies the scene edition and exact group outline. A replaced edition gives an unavailable card message. The card marks a candidate for a ground observation.
 
 The directory loads when a view needs it. YouBike uses the existing source for Today, Twin, Move, and the Library destination. Returning to a tab inside its normal refresh interval reuses the reading while it is current.
+
+### Field editions and verification
+
+The field page offers its localized A4 PDF beside Print. When a satellite snapshot changes, a registered older link offers that edition’s PDF. The registry at `data/field-editions.json` holds the reviewed outlines and reference cell. Each PDF stays at its edition path with its recorded checksum.
+
+With the app running locally, use `node tools/export-field-pdf.mjs http://127.0.0.1:5173 ndvi-1fg0ttv <new-output-directory>` to render review copies. Publish a new edition after checking its cell membership, scene dates, both one-page PDFs, and the source links. Keep previous edition files available.
+
+- `npm run deploy` checks a clean, current `origin/main` checkout before and after the test suite.
+- `npm --silent run verify:release > release-proof.json` checks the live commit, static bytes, and link and download journeys in Chromium and WebKit. Install those browser engines first.
+- `npm run bench:arrival -- <baseline-dist> <baseline-sha> <candidate-dist> <candidate-sha> <timings.json>` compares built versions that both support shared destination links. Read the render timestamps and the test detection timestamps separately.
+- [Bilingual campus pilot guide](docs/campus-pilot.md)

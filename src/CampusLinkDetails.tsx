@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { campusLinkUrl, type CampusLink, type LinkLanguage } from './shared/campus-links';
 import type { Entry } from './shared/directory';
+import { fieldPdfPath, type FieldEdition } from './shared/field-editions';
 import type { vegetationPilot } from './TwinLens';
 
 type L = LinkLanguage;
@@ -90,9 +91,32 @@ function FieldSketch({ area, l }: { area: FieldArea; l: L }) {
       ctx.fill();
       ctx.stroke();
     }
+    const [lon, lat] = area.coord;
+    ctx.beginPath();
+    ctx.arc(16 + (lon - west) * longitudeScale * scale, 14 + (north - lat) * scale, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#213236';
+    ctx.lineWidth = 2;
+    ctx.fill();
+    ctx.stroke();
   }, [area]);
   return <canvas className="field-sketch" ref={sketch} width={244} height={158} role="img"
     aria-label={l === 'en' ? 'North-up diagram of the selected cells, 20 metres per cell' : '現勘網格示意圖，上方為北，每格 20 公尺'} />;
+}
+
+function FieldDownload({ edition, l }: { edition: FieldEdition; l: L }) {
+  return <a href={fieldPdfPath(edition, l)} download={`NCU-${edition.id}-${l === 'en' ? 'en' : 'zh-Hant'}.pdf`}>
+    {l === 'en' ? 'Download PDF' : '下載 PDF'}
+  </a>;
+}
+
+export function ArchivedFieldDetails({ edition, l }: { edition: FieldEdition; l: L }) {
+  const en = l === 'en';
+  return <section className="shared-detail archived-field" lang={en ? 'en' : 'zh-Hant'} aria-labelledby="archived-field-title">
+    <h1 id="archived-field-title">{en ? 'Archived vegetation field check' : '植被現勘存檔'}</h1>
+    <p>{en ? 'Comparison scenes' : '比較影像'} {edition.dates[1]} / {edition.dates[0]}</p>
+    <p className="meta">{en ? 'The PDF records this edition. Twin shows the current campus map.' : 'PDF 保留此版本。孿生地圖顯示目前的校園資料。'}</p>
+    <div className="shared-actions"><FieldDownload edition={edition} l={l} /></div>
+  </section>;
 }
 
 export function FieldDetails({ area, onMap, onClose, l, children }: {
@@ -112,13 +136,14 @@ export function FieldDetails({ area, onMap, onClose, l, children }: {
     <figure className="field-figure">
       <FieldSketch area={area} l={l} />
       <figcaption className="meta">
-        {en ? 'Sentinel‑2 L2A · observed · 20 m grid' : 'Sentinel‑2 L2A・觀測・20 公尺網格'}
+        {en ? 'ESA Sentinel‑2 L2A · observed · 20 m grid' : 'ESA Sentinel‑2 L2A・觀測・20 公尺網格'}
         <br />{en ? 'Reference scene' : '基準影像'}{' '}
         <a href={baseline.sourceUrl}>{baseline.date}</a>{' · '}
         {en ? 'Comparison scenes' : '比較影像'}{' '}
         <a href={earlier.sourceUrl}>{earlier.date}</a>{' / '}
         <a href={latest.sourceUrl}>{latest.date}</a>
-        <br />{en ? 'Pale cells = other changes. Blank = no comparison.' : '淺色網格＝其他變化。空白＝無可比資料。'}
+        <br />{en ? 'Dot = reference cell centre' : '圓點＝參考網格中心'}
+        <span className="field-map-legend"><br />{en ? 'Pale cells = other changes. Blank = no comparison.' : '淺色網格＝其他變化。空白＝無可比資料。'}</span>
         <br />{en ? 'NDVI fell by at least' : '兩次比較的 NDVI 降幅皆達'}{' '}{area.threshold}{en ? ' in each comparison.' : '。'}
       </figcaption>
     </figure>
@@ -128,8 +153,14 @@ export function FieldDetails({ area, onMap, onClose, l, children }: {
       {' · '}{area.coord[1].toFixed(5)}°N, {area.coord[0].toFixed(5)}°E (WGS84)
     </p>
     <p className="meta">{en ? 'Candidate for site inspection · Field observation pending' : '現勘候選區・待現地查證'}</p>
+    <p className="meta field-print-source">
+      <a href={campusLinkUrl({ kind: 'field', id: area.id }, l, 'https://ncu.nonarkara.org').href}>
+        {en ? 'Open this field edition' : '開啟此現勘版本'} · {area.id}
+      </a>
+    </p>
     <div className="shared-actions">
       <CopyCampusLink key={l} link={{ kind: 'field', id: area.id }} l={l} />
+      {area.edition && <FieldDownload edition={area.edition} l={l} />}
       <button className="inline-jump" onClick={() => window.print()}>{en ? 'Print field card' : '列印現勘卡'}</button>
       <button className="inline-jump" onClick={onClose}>{en ? 'Close field card' : '關閉現勘卡'}</button>
     </div>

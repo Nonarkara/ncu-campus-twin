@@ -27,7 +27,8 @@ import {
 import timetable from '../data/timetable.json';
 import serviceCalendar from '../data/service-calendar.json';
 import { LAYERS, TwinLens, vegetationPilot, type Layer, type VegetationView } from './TwinLens';
-import { DestinationDetails, FieldDetails } from './CampusLinkDetails';
+import { ArchivedFieldDetails, DestinationDetails, FieldDetails } from './CampusLinkDetails';
+import { findFieldEdition } from './shared/field-editions';
 import { campusLinkUrl, readCampusLink, DESTINATIONS, destinationFor, type CampusLink } from './shared/campus-links';
 import { FindLens } from './FindLens';
 import { directoryEntries, isDirectory, type Directory } from './shared/directory';
@@ -988,6 +989,7 @@ export function App() {
   const terrain = useSnapshot('/data/terrain-wetness.json', isTerrainWetnessSnapshot, lens === 'twin' && layers.has('drainage'));
   const fieldPilot = useMemo(() => vegetationPilot(ndvi), [ndvi]);
   const field = link?.kind === 'field' && link.id === fieldPilot?.id ? fieldPilot : null;
+  const archivedField = link?.kind === 'field' && !field && (ndvi || ndviSnapshot.error) ? findFieldEdition(link.id) : undefined;
   const destination = link?.kind === 'destination' ? DESTINATIONS.find(item => item.id === link.id) : undefined;
   const destinationEntry = destination && dir?.categories.flatMap(category => category.entries)
     .find(entry => destinationFor(entry)?.id === destination.id);
@@ -998,7 +1000,7 @@ export function App() {
   }, [field, destinationFootprint]);
   const showPlaceOrFieldMissing = link?.kind === 'destination'
     ? !destination || !!dir && !destinationEntry
-    : link?.kind === 'field' && !!ndvi && !field;
+    : link?.kind === 'field' && !!ndvi && !field && !archivedField;
   const libraryDock = live?.docks.data.find(dock => dock.id === '500304001');
   const toggleLayer = (k: Layer) => setLayers(prev => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
 
@@ -1416,6 +1418,7 @@ export function App() {
             showMap(trigger);
           }}
           dock={libraryDock ? { ...libraryDock, time: taipei(new Date(libraryDock.at)).hm } : null} />}
+        {archivedField && <ArchivedFieldDetails edition={archivedField} l={l} />}
         {field && <FieldDetails area={field} l={l} onClose={() => exitLink('twin')} onMap={trigger => {
           setFocusCoord(previous => ({ coord: field.coord, cells: field.cells, seq: (previous?.seq ?? 0) + 1 }));
           if (!layers.has('green')) setLayers(previous => new Set([...previous, 'green']));
