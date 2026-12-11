@@ -264,6 +264,7 @@ test('keeps small-screen map instruments and departure labels readable at enlarg
   await page.goto('/');
   const targetWidths = await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.getBoundingClientRect().width));
   expect(Math.min(...targetWidths)).toBeGreaterThanOrEqual(32);
+  await expect(page.locator('.bar .brand span')).toBeHidden();
   expect((await page.locator('.bar').boundingBox()).height).toBeLessThanOrEqual(56);
   await page.getByRole('button', { name: 'Switch to Traditional Chinese' }).click();
   await page.addStyleTag({ content: ':root { --t-body: 28px; --t-micro: 22px; --t-kpi: 36px; --t-hero: 80px; }' });
