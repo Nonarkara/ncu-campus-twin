@@ -1,0 +1,41 @@
+name: NCU map comparison
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  compare:
+    if: github.head_ref == 'codex/ncu-stability'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ec8f8d1889292cf4243135a68d246dc2c2c29777
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Compare both commits on one runner
+        timeout-minutes: 12
+        run: |
+          mkdir -p map-comparison
+          for sha in 9950df9 ec8f8d1; do
+            git checkout --detach "$sha"
+            git rev-parse HEAD
+            node pipeline/build-info.mjs
+            set +e
+            npx playwright test browser-test/geometry.e2e.mjs browser-test/campus.e2e.mjs --grep '320 × 568|keeps a fresh destination' --workers=1 --repeat-each=2 --trace=on --output "map-comparison/$sha" | tee "map-comparison/$sha.log"
+            codes=("${PIPESTATUS[@]}")
+            set -e
+            echo "${codes[0]}" > "map-comparison/$sha.exit"
+          done
+          test "$(cat map-comparison/ec8f8d1.exit)" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ncu-map-comparison
+          path: map-comparison/
