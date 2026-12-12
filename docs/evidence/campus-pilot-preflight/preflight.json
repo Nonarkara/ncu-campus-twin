@@ -1,0 +1,57 @@
+{
+  "checkedAt": "2026-12-12T05:33:39.194Z",
+  "version": "1.0.9",
+  "build": "9950df9010828d2a9aba9235c2eea34102d8297b",
+  "health": "degraded",
+  "profile": "desktop browsers at 390×844",
+  "results": [
+    {
+      "engine": "chromium",
+      "lang": "en",
+      "checks": [
+        "library shared card",
+        "library from home",
+        "international-affairs shared card",
+        "international-affairs from home",
+        "field PDF downloaded with edition checksum",
+        "office card and official link visible with both map requests blocked"
+      ]
+    },
+    {
+      "engine": "chromium",
+      "lang": "zh-Hant",
+      "checks": [
+        "library shared card",
+        "library from home",
+        "international-affairs shared card",
+        "international-affairs from home",
+        "field PDF downloaded with edition checksum",
+        "office card and official link visible with both map requests blocked"
+      ]
+    },
+    {
+      "engine": "webkit",
+      "lang": "en",
+      "checks": [
+        "library shared card",
+        "library from home",
+        "international-affairs shared card",
+        "international-affairs from home",
+        "field PDF downloaded with edition checksum",
+        "office card and official link visible with both map requests blocked"
+      ]
+    },
+    {
+      "engine": "webkit",
+      "lang": "zh-Hant",
+      "checks": [
+        "library shared card",
+        "library from home",
+        "international-affairs shared card",
+        "international-affairs from home",
+        "field PDF downloaded with edition checksum",
+        "office card and official link visible with both map requests blocked"
+      ]
+    }
+  ]
+}

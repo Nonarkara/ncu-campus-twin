@@ -25,3 +25,23 @@ export function releaseBrowserIssues(pageErrors, glyphRequestFailures, blockedCo
     glyphService: { requestFailures: glyphRequestFailures, pageErrors: externalGlyphErrors },
   };
 }
+
+/** Total the tolerated glyph-provider faults so a release record shows them without digging. */
+export function glyphServiceSummary(journeys, expectedEngines) {
+  const engines = [];
+  const missingEngines = [];
+  let requestFailures = 0;
+  let pageErrors = 0;
+  for (const engine of expectedEngines) {
+    const service = journeys.find(journey => journey.engine === engine)?.glyphService;
+    if (!service) {
+      missingEngines.push(engine);
+      continue;
+    }
+    if (service.requestFailures.length || service.pageErrors.length) engines.push(engine);
+    requestFailures += service.requestFailures.length;
+    pageErrors += service.pageErrors.length;
+  }
+  const status = missingEngines.length ? 'incomplete' : engines.length ? 'provider-degraded' : 'clean';
+  return { status, requestFailures, pageErrors, engines, missingEngines };
+}

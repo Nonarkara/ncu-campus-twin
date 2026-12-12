@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isOpenFreeMapGlyph, releaseBrowserIssues } from '../tools/release-browser-issues.mjs';
+import { glyphServiceSummary, isOpenFreeMapGlyph, releaseBrowserIssues } from '../tools/release-browser-issues.mjs';
 
 const url = 'https://tiles.openfreemap.org/fonts/Noto%20Sans%20Regular/0-255.pbf';
 const webkit = '/tiles.openfreemap.org/fonts/Noto%20Sans%20Regular/0-255.pbf due to access control checks.';
@@ -36,5 +36,34 @@ describe('production release browser diagnostics', () => {
       url.replace('/fonts/', '/other/'), url + '?test', url.replace('/0-255.pbf', '/status')]) {
       expect(isOpenFreeMapGlyph(other)).toBe(false);
     }
+  });
+});
+
+describe('glyph service summary', () => {
+  const engines = ['chromium', 'webkit'];
+  const clean = { requestFailures: [], pageErrors: [] };
+  const degraded = { requestFailures: [matchingFailure], pageErrors: [webkit] };
+
+  it('reports clean only when every engine supplied diagnostics', () => {
+    expect(glyphServiceSummary([
+      { engine: 'chromium', glyphService: clean }, { engine: 'webkit', glyphService: clean },
+    ], engines)).toEqual({ status: 'clean', requestFailures: 0, pageErrors: 0, engines: [], missingEngines: [] });
+  });
+
+  it('names the engines that saw a provider fault', () => {
+    expect(glyphServiceSummary([
+      { engine: 'chromium', glyphService: clean }, { engine: 'webkit', glyphService: degraded },
+    ], engines)).toEqual({
+      status: 'provider-degraded', requestFailures: 1, pageErrors: 1, engines: ['webkit'], missingEngines: [],
+    });
+  });
+
+  it('keeps provider faults visible when another engine supplied no evidence', () => {
+    expect(glyphServiceSummary([
+      { engine: 'chromium' }, { engine: 'webkit', glyphService: degraded },
+    ], engines)).toEqual({
+      status: 'incomplete', requestFailures: 1, pageErrors: 1, engines: ['webkit'], missingEngines: ['chromium'],
+    });
+    expect(glyphServiceSummary([], engines).missingEngines).toEqual(engines);
   });
 });
