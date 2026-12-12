@@ -453,7 +453,17 @@ p.map-loading { position: absolute; left: 12px; bottom: 12px; margin: 0; font-si
 .share-url { width: 100%; min-width: 0; font-size: 16px; }
 .field-figure { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; margin: 8px 0; }
 .field-figure figcaption { overflow-wrap: anywhere; }
+.field-figure a { white-space: nowrap; }
 .field-sketch { width: 122px; height: 79px; }
+.field-cell-reading { border-block-start: 1px solid var(--line); padding-block: 2px 4px; }
+.field-cell-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0 8px; }
+.field-cell-actions button { min-height: 44px; }
+.field-cell-step { display: flex; }
+.field-cell-step button { min-width: 44px; justify-content: center; }
+.field-cell-deltas { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0; font-size: var(--t-micro); }
+.field-cell-deltas div { display: flex; gap: 6px; }
+.field-cell-deltas dd { margin: 0; }
+@media print { .field-cell-reading { display: none; } }
 @media print {
   .app:has(.field-detail) > :not(.panel),
   .app:has(.field-detail) .panel > :not(#lens-panel-twin),
@@ -463,11 +473,7 @@ p.map-loading { position: absolute; left: 12px; bottom: 12px; margin: 0; font-si
   .field-sketch { width: 244px; height: 158px; }
 }
 
-.field-detail .field-controls { display: none; }
-@media screen and (min-width: 900px) {
-  .map-col .field-controls { display: none; }
-  .field-detail .field-controls { display: flex; padding-inline: 0; margin-block: 4px; }
-}
+.field-detail .field-controls { display: flex; padding-inline: 0; margin-block: 4px; }
 
 .archived-field .shared-actions a { min-height: 44px; }
 .field-print-source { display: none; }

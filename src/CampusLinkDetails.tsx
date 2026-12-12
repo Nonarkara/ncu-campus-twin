@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { campusLinkUrl, type CampusLink, type LinkLanguage } from './shared/campus-links';
 import type { Entry } from './shared/directory';
+import { polygonCentroid } from './shared/campus';
 import { fieldPdfPath, type FieldEdition } from './shared/field-editions';
-import type { vegetationPilot } from './TwinLens';
+import type { VegetationView, vegetationPilot } from './TwinLens';
 
 type L = LinkLanguage;
 type FieldArea = NonNullable<ReturnType<typeof vegetationPilot>>;
@@ -57,8 +58,11 @@ export function DestinationDetails({ link, entry, mapAvailable, onMap, onClose, 
 }
 
 /** A north-up sketch of the selected source grid, used on screen and in print. */
-function FieldSketch({ area, l }: { area: FieldArea; l: L }) {
+function FieldSketch({ area, l, selected, onSelect }: {
+  area: FieldArea; l: L; selected: number | null; onSelect: (index: number) => void;
+}) {
   const sketch = useRef<HTMLCanvasElement>(null);
+  const cellPaths = useRef<Path2D[]>([]);
   useEffect(() => {
     const canvas = sketch.current;
     const ctx = canvas?.getContext('2d');
@@ -71,35 +75,59 @@ function FieldSketch({ area, l }: { area: FieldArea; l: L }) {
     const south = Math.min(...points.map(point => point[1]));
     const longitudeScale = Math.cos(north * Math.PI / 180);
     const scale = Math.min(184 / ((east - west) * longitudeScale), 132 / (north - south));
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#fbf6e8';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#213236';
-    ctx.font = '20px sans-serif';
-    ctx.fillText('N ↑', 193, 25);
-    ctx.fillStyle = '#914331';
-    ctx.strokeStyle = '#fbf6e8';
-    for (const ring of rings) {
-      ctx.beginPath();
-      ring.forEach(([lon, lat], i) => {
-        const x = 16 + (lon - west) * longitudeScale * scale;
-        const y = 14 + (north - lat) * scale;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+    const draw = (activeCell: number | null) => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#fbf6e8';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#213236';
+      ctx.font = '20px sans-serif';
+      ctx.fillText('N ↑', 193, 25);
+      ctx.fillStyle = '#914331';
+      ctx.strokeStyle = '#fbf6e8';
+      ctx.lineWidth = 1;
+      cellPaths.current = rings.map((ring, index) => {
+        const path = new Path2D();
+        ring.forEach(([lon, lat], i) => {
+          const x = 16 + (lon - west) * longitudeScale * scale;
+          const y = 14 + (north - lat) * scale;
+          if (i === 0) path.moveTo(x, y);
+          else path.lineTo(x, y);
+        });
+        path.closePath();
+        ctx.fillStyle = index === activeCell ? '#213236' : '#914331';
+        ctx.fill(path);
+        ctx.stroke(path);
+        return path;
       });
-      ctx.closePath();
+      const [lon, lat] = area.coord;
+      ctx.beginPath();
+      ctx.arc(16 + (lon - west) * longitudeScale * scale, 14 + (north - lat) * scale, 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#213236';
+      ctx.lineWidth = 2;
       ctx.fill();
       ctx.stroke();
-    }
-    const [lon, lat] = area.coord;
-    ctx.beginPath();
-    ctx.arc(16 + (lon - west) * longitudeScale * scale, 14 + (north - lat) * scale, 4, 0, Math.PI * 2);
-    ctx.fillStyle = '#213236';
-    ctx.lineWidth = 2;
-    ctx.fill();
-    ctx.stroke();
-  }, [area]);
+    };
+    const beforePrint = () => draw(null);
+    const afterPrint = () => draw(selected);
+    draw(selected);
+    window.addEventListener('beforeprint', beforePrint);
+    window.addEventListener('afterprint', afterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', beforePrint);
+      window.removeEventListener('afterprint', afterPrint);
+    };
+  }, [area, selected]);
   return <canvas className="field-sketch" ref={sketch} width={244} height={158} role="img"
+    onClick={event => {
+      const canvas = event.currentTarget;
+      const context = canvas.getContext('2d');
+      const rect = canvas.getBoundingClientRect();
+      if (!context || !rect.width || !rect.height) return;
+      const x = (event.clientX - rect.left) * canvas.width / rect.width;
+      const y = (event.clientY - rect.top) * canvas.height / rect.height;
+      const index = cellPaths.current.findIndex(path => context.isPointInPath(path, x, y));
+      if (index >= 0) onSelect(index);
+    }}
     aria-label={l === 'en' ? 'North-up diagram of the selected cells, 20 metres per cell' : '現勘網格示意圖，上方為北，每格 20 公尺'} />;
 }
 
@@ -119,22 +147,37 @@ export function ArchivedFieldDetails({ edition, l }: { edition: FieldEdition; l:
   </section>;
 }
 
-export function FieldDetails({ area, onMap, onClose, l, children }: {
+export function FieldDetails({ area, view, onMap, onClose, l, children }: {
   area: FieldArea;
+  view: VegetationView;
   children: ReactNode;
   onClose: () => void;
   onMap: (trigger: HTMLButtonElement) => void; l: L;
 }) {
   const en = l === 'en';
   const [latest, earlier, baseline] = area.scenes;
+  const [selected, setSelected] = useState<number | null>(null);
+  const selectedCell = selected === null ? null : area.cells[selected];
+  const referenceRing = area.edition && JSON.stringify(area.edition.referenceCell);
+  const referenceIndex = area.cells.findIndex(cell => {
+    const ring = cell.geometry.coordinates[0];
+    return referenceRing ? JSON.stringify(ring) === referenceRing
+      : polygonCentroid(ring).every((value, axis) => value === area.coord[axis]);
+  });
+  const comparisons = [
+    { date: earlier.date, delta: selectedCell?.properties.r, visible: view !== 'latest' },
+    { date: latest.date, delta: selectedCell?.properties.d, visible: view !== 'earlier' },
+  ];
+  const formatDelta = (value: number | null | undefined) => value != null && Number.isFinite(value)
+    ? `${value > 0 ? '+' : ''}${value.toFixed(3)}` : (en ? 'Unavailable' : '無資料');
+
   return <section className="shared-detail field-detail" lang={en ? "en" : "zh-Hant"} tabIndex={-1} aria-labelledby="field-title">
     <h1 id="field-title">{en ? 'Vegetation field check' : '植被現勘'}</h1>
     <p>{en ? `${area.cellCount} cells · ~${(area.cellCount * 0.04).toFixed(2)} ha of sampled grid`
       : `${area.cellCount} 個網格・取樣範圍約 ${(area.cellCount * 0.04).toFixed(2)} 公頃`}</p>
-    {children}
     <button className="inline-jump field-show-map" onClick={event => onMap(event.currentTarget)}>{en ? 'Show map' : '顯示地圖'} ›</button>
     <figure className="field-figure">
-      <FieldSketch area={area} l={l} />
+      <FieldSketch area={area} l={l} selected={selected} onSelect={setSelected} />
       <figcaption className="meta">
         {en ? 'ESA Sentinel‑2 L2A · observed · 20 m grid' : 'ESA Sentinel‑2 L2A・觀測・20 公尺網格'}
         <br />{en ? 'Reference scene' : '基準影像'}{' '}
@@ -147,6 +190,38 @@ export function FieldDetails({ area, onMap, onClose, l, children }: {
         <br />{en ? 'NDVI fell by at least' : '兩次比較的 NDVI 降幅皆達'}{' '}{area.threshold}{en ? ' in each comparison.' : '。'}
       </figcaption>
     </figure>
+    {referenceIndex >= 0 && <div className="field-cell-reading">
+      <div className="field-cell-actions">
+        <button className="inline-jump" onClick={() => setSelected(referenceIndex)}>
+          {en ? 'Inspect marked cell' : '查看標記網格'}
+        </button>
+        {selected === null
+          ? <span className="meta">{en ? 'Or select a cell on the diagram.' : '也可在圖上選取網格。'}</span>
+          : <div className="field-cell-step" role="group" aria-label={en ? 'Browse field cells' : '瀏覽現勘網格'}>
+            <button className="inline-jump" aria-label={en ? 'Previous cell' : '上一格'} disabled={selected === 0}
+              onClick={() => setSelected(selected - 1)}>←</button>
+            <button className="inline-jump" aria-label={en ? 'Next cell' : '下一格'} disabled={selected === area.cells.length - 1}
+              onClick={() => setSelected(selected + 1)}>→</button>
+          </div>}
+      </div>
+      {children}
+      <div role="status" aria-live="polite">
+        {selectedCell && <>
+          <p className="meta">{selected === referenceIndex
+            ? (en ? 'Marked cell' : '標記網格') : (en ? 'Selected cell' : '選取網格')}
+            {' · '}{baseline.date}{' · NDVI '}{selectedCell.properties.p.toFixed(3)}</p>
+          <dl className="field-cell-deltas">
+            {comparisons.filter(comparison => comparison.visible).map(comparison => (
+              <div key={comparison.date}>
+                <dt><time dateTime={comparison.date}>{comparison.date}</time></dt>
+                <dd>{en ? 'NDVI change' : 'NDVI 變化'}{' '}{formatDelta(comparison.delta)}</dd>
+              </div>
+            ))}
+          </dl>
+        </>}
+      </div>
+    </div>}
+    {referenceIndex < 0 && children}
     <p>{en ? 'What is visible here on the ground? Record the date, vegetation, and any visible disturbance.' : '現地看得到什麼？請記錄日期、植被及可見的擾動。'}</p>
     <p className="meta">
       {en ? 'National Central University · reference cell centre' : '國立中央大學・參考網格中心'}

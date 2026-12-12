@@ -408,6 +408,36 @@ test('keeps a fresh destination legible without a map and handles an obsolete li
   await expect(page.getByRole('tabpanel').getByRole('searchbox')).toBeVisible();
 });
 
+test('inspects the marked cell by keyboard and keeps its dated observations and download', async ({ page }) => {
+  await page.goto('/?field=ndvi-1fg0ttv&lang=en');
+  const card = page.getByRole('region', { name: 'Vegetation field check', exact: true });
+  const inspect = card.getByRole('button', { name: 'Inspect marked cell' });
+  const sketch = card.locator('.field-sketch');
+  const originalPrintSketch = await sketch.evaluate(canvas => canvas.toDataURL());
+  await inspect.focus();
+  await page.keyboard.press('Enter');
+  const reading = card.locator('.field-cell-reading');
+  await expect(reading).toContainText('2025-11-15 · NDVI 0.451');
+  await expect(reading).toContainText('NDVI change -0.328');
+  await expect(reading).toContainText('NDVI change -0.314');
+  await reading.getByRole('button', { name: 'Next cell' }).click();
+  await expect(reading).toContainText('Selected cell');
+  await expect.poll(() => sketch.evaluate((canvas, original) => {
+    const screen = canvas.toDataURL();
+    window.dispatchEvent(new Event('beforeprint'));
+    const printed = canvas.toDataURL();
+    window.dispatchEvent(new Event('afterprint'));
+    return printed === original && printed !== screen && canvas.toDataURL() === screen;
+  }, originalPrintSketch)).toBe(true);
+  await reading.getByRole('button', { name: 'Previous cell' }).click();
+  await expect(reading).toContainText('Marked cell');
+  const comparisons = page.getByRole('group', { name: 'Compare satellite passes' }).filter({ visible: true });
+  await comparisons.getByRole('button', { name: '2026-11-05' }).click();
+  await expect(reading).toContainText('NDVI change -0.328');
+  await expect(reading).not.toContainText('NDVI change -0.314');
+  await expect(card.getByRole('link', { name: 'Download PDF' })).toHaveAttribute('href', '/field/ndvi-1fg0ttv/en.pdf');
+});
+
 test('opens a dated field card from a fresh URL and rejects an obsolete edition', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('tab', { name: 'Twin' }).click();
