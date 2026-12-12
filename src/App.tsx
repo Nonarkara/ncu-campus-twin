@@ -1268,7 +1268,6 @@ export function App() {
           />
         </Suspense>
       </MapBoundary>
-      {fieldControls}
       {lens === 'twin' && (
         <div className="chips" role="group" aria-label={l === 'en' ? 'Map layers' : '圖層'}>
           {LAYERS.map(layer => (

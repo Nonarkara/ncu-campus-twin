@@ -469,11 +469,7 @@ p.map-loading { position: absolute; left: 12px; bottom: 12px; margin: 0; font-si
   .field-sketch { width: 244px; height: 158px; }
 }
 
-.field-detail .field-controls { display: none; }
-@media screen and (min-width: 900px) {
-  .map-col .field-controls { display: none; }
-  .field-detail .field-controls { display: flex; padding-inline: 0; margin-block: 4px; }
-}
+.field-detail .field-controls { display: flex; padding-inline: 0; margin-block: 4px; }
 
 .archived-field .shared-actions a { min-height: 44px; }
 .field-print-source { display: none; }

@@ -163,7 +163,6 @@ export function FieldDetails({ area, view, onMap, onClose, l, children }: {
     <h1 id="field-title">{en ? 'Vegetation field check' : '植被現勘'}</h1>
     <p>{en ? `${area.cellCount} cells · ~${(area.cellCount * 0.04).toFixed(2)} ha of sampled grid`
       : `${area.cellCount} 個網格・取樣範圍約 ${(area.cellCount * 0.04).toFixed(2)} 公頃`}</p>
-    {children}
     <button className="inline-jump field-show-map" onClick={event => onMap(event.currentTarget)}>{en ? 'Show map' : '顯示地圖'} ›</button>
     <figure className="field-figure">
       <FieldSketch area={area} l={l} selected={selected} onSelect={setSelected} />
@@ -184,6 +183,7 @@ export function FieldDetails({ area, view, onMap, onClose, l, children }: {
         {en ? 'Inspect marked cell' : '查看標記網格'}
       </button>
       {selected === null && <span className="meta">{en ? 'Or select a cell on the diagram.' : '也可在圖上選取網格。'}</span>}
+      {children}
       <div role="status" aria-live="polite">
         {selectedCell && <>
           <p className="meta">{selected === referenceIndex
@@ -200,6 +200,7 @@ export function FieldDetails({ area, view, onMap, onClose, l, children }: {
         </>}
       </div>
     </div>}
+    {referenceIndex < 0 && children}
     <p>{en ? 'What is visible here on the ground? Record the date, vegetation, and any visible disturbance.' : '現地看得到什麼？請記錄日期、植被及可見的擾動。'}</p>
     <p className="meta">
       {en ? 'National Central University · reference cell centre' : '國立中央大學・參考網格中心'}
