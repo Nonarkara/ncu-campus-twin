@@ -18,3 +18,4 @@ Register: **Console** (dense, map-led operator surface). Design Read: *a duty of
 - font "Jost": house Latin display and body face
 - font "Noto Sans TC": house Traditional Chinese face
 - rule default-font in tools/__fixtures__/slop-fixture.html: intentional negative test fixture for Field Guide Appendix B validation
+- rule lang-zh in src/CampusLinkDetails.tsx: false positive — this file marks language through JSX expressions (lang={en ? 'en' : 'zh-Hant'} at L26, L38, L40, L114, L130) and the rule at .non-slop/lib/rules.mjs:273 only reads literal lang="zh…" / lang: 'zh…' attributes. The rule's fix text prescribes zh-Hans; this house is Traditional Chinese, so applying it would switch the script. Re-check when the file gains literal attributes or the rule reads expression form (owner: Non, anchor: src/CampusLinkDetails.tsx#L26-L130, expires: 2027-06-01)

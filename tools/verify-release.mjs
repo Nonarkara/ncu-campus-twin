@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { chromium, webkit } from 'playwright';
-import { isOpenFreeMapGlyph, releaseBrowserIssues } from './release-browser-issues.mjs';
+import { glyphServiceSummary, isOpenFreeMapGlyph, releaseBrowserIssues } from './release-browser-issues.mjs';
 
 const base = new URL(process.argv[2] ?? 'https://ncu.nonarkara.org');
 const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
@@ -110,4 +110,9 @@ for (const engine of [chromium, webkit]) {
     await browser.close();
   }
 }
-console.log(JSON.stringify({ checkedAt: new Date().toISOString(), origin: base.origin, health, assets, journeys }, null, 2));
+// A glyph-provider fault does not fail the release, so say it out loud rather than burying it.
+const glyphService = glyphServiceSummary(journeys);
+if (glyphService.requestFailures || glyphService.pageErrors) {
+  console.error(`Map glyph service: ${glyphService.requestFailures} failed request(s) and ${glyphService.pageErrors} page error(s) in ${glyphService.engines.join(', ')}. Map labels may be missing. This does not fail the release.`);
+}
+console.log(JSON.stringify({ checkedAt: new Date().toISOString(), origin: base.origin, health, assets, journeys, glyphService }, null, 2));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isOpenFreeMapGlyph, releaseBrowserIssues } from '../tools/release-browser-issues.mjs';
+import { glyphServiceSummary, isOpenFreeMapGlyph, releaseBrowserIssues } from '../tools/release-browser-issues.mjs';
 
 const url = 'https://tiles.openfreemap.org/fonts/Noto%20Sans%20Regular/0-255.pbf';
 const webkit = '/tiles.openfreemap.org/fonts/Noto%20Sans%20Regular/0-255.pbf due to access control checks.';
@@ -36,5 +36,26 @@ describe('production release browser diagnostics', () => {
       url.replace('/fonts/', '/other/'), url + '?test', url.replace('/0-255.pbf', '/status')]) {
       expect(isOpenFreeMapGlyph(other)).toBe(false);
     }
+  });
+});
+
+describe('glyph service summary', () => {
+  it('is silent when no engine saw a glyph fault', () => {
+    expect(glyphServiceSummary([
+      { engine: 'chromium', glyphService: { requestFailures: [], pageErrors: [] } },
+      { engine: 'webkit', glyphService: { requestFailures: [], pageErrors: [] } },
+    ])).toEqual({ requestFailures: 0, pageErrors: 0, engines: [] });
+  });
+
+  it('names the engines that saw faults, so a tolerated outage cannot hide', () => {
+    expect(glyphServiceSummary([
+      { engine: 'chromium', glyphService: { requestFailures: [matchingFailure], pageErrors: [webkit] } },
+      { engine: 'webkit', glyphService: { requestFailures: [], pageErrors: [] } },
+    ])).toEqual({ requestFailures: 1, pageErrors: 1, engines: ['chromium'] });
+  });
+
+  it('treats a journey with no glyph record as clean', () => {
+    expect(glyphServiceSummary([{ engine: 'chromium' }])).toEqual({ requestFailures: 0, pageErrors: 0, engines: [] });
+    expect(glyphServiceSummary([])).toEqual({ requestFailures: 0, pageErrors: 0, engines: [] });
   });
 });
