@@ -19,6 +19,7 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium webkit
       - name: Verify the current production release
+        shell: bash
         run: node tools/verify-release.mjs | tee production-proof.json
       - uses: actions/upload-artifact@v4
         if: always()
