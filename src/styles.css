@@ -455,7 +455,10 @@ p.map-loading { position: absolute; left: 12px; bottom: 12px; margin: 0; font-si
 .field-figure figcaption { overflow-wrap: anywhere; }
 .field-sketch { width: 122px; height: 79px; }
 .field-cell-reading { border-block-start: 1px solid var(--line); padding-block: 2px 4px; }
-.field-cell-reading button { min-height: 44px; margin-inline-end: 8px; }
+.field-cell-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0 8px; }
+.field-cell-actions button { min-height: 44px; }
+.field-cell-step { display: flex; }
+.field-cell-step button { min-width: 44px; justify-content: center; }
 .field-cell-deltas { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0; font-size: var(--t-micro); }
 .field-cell-deltas div { display: flex; gap: 6px; }
 .field-cell-deltas dd { margin: 0; }

@@ -396,6 +396,10 @@ test('inspects the marked cell by keyboard and keeps its dated observations and 
   await expect(reading).toContainText('2025-11-15 · NDVI 0.451');
   await expect(reading).toContainText('NDVI change -0.328');
   await expect(reading).toContainText('NDVI change -0.314');
+  await reading.getByRole('button', { name: 'Next cell' }).click();
+  await expect(reading).toContainText('Selected cell');
+  await reading.getByRole('button', { name: 'Previous cell' }).click();
+  await expect(reading).toContainText('Marked cell');
   const comparisons = page.getByRole('group', { name: 'Compare satellite passes' }).filter({ visible: true });
   await comparisons.getByRole('button', { name: '2026-11-05' }).click();
   await expect(reading).toContainText('NDVI change -0.328');

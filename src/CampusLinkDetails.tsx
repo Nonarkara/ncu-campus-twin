@@ -179,10 +179,19 @@ export function FieldDetails({ area, view, onMap, onClose, l, children }: {
       </figcaption>
     </figure>
     {referenceIndex >= 0 && <div className="field-cell-reading">
-      <button className="inline-jump" onClick={() => setSelected(referenceIndex)}>
-        {en ? 'Inspect marked cell' : '查看標記網格'}
-      </button>
-      {selected === null && <span className="meta">{en ? 'Or select a cell on the diagram.' : '也可在圖上選取網格。'}</span>}
+      <div className="field-cell-actions">
+        <button className="inline-jump" onClick={() => setSelected(referenceIndex)}>
+          {en ? 'Inspect marked cell' : '查看標記網格'}
+        </button>
+        {selected === null
+          ? <span className="meta">{en ? 'Or select a cell on the diagram.' : '也可在圖上選取網格。'}</span>
+          : <div className="field-cell-step" role="group" aria-label={en ? 'Browse field cells' : '瀏覽現勘網格'}>
+            <button className="inline-jump" aria-label={en ? 'Previous cell' : '上一格'} disabled={selected === 0}
+              onClick={() => setSelected(selected - 1)}>←</button>
+            <button className="inline-jump" aria-label={en ? 'Next cell' : '下一格'} disabled={selected === area.cells.length - 1}
+              onClick={() => setSelected(selected + 1)}>→</button>
+          </div>}
+      </div>
       {children}
       <div role="status" aria-live="polite">
         {selectedCell && <>
