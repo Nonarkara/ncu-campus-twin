@@ -41,7 +41,7 @@ Open each starting link in a fresh tab. Start timing when the prompt has been re
 
 **Facilitator answer key / 協助者核對答案**
 
-- **Library / 總圖書館** Accept Main Library / 總圖書館 or a clear selection of that building, along with an official NCU Library information source. The library identifies the building between the Administration Building and Zhongzheng Library. [Library buildings and floors / 樓館說明](https://www.lib.ncu.edu.tw/about/floorn.php) · [Official library site / 圖書館官網](https://www.lib.ncu.edu.tw/)
+- **Library / 總圖書館** Accept Main Library / 總圖書館 or a clear selection of that building, along with an official NCU Library information source. NCU identifies the building between the Administration Building and Zhongzheng Library. [NCU library building descriptions / 圖書館群](https://www.ncu.edu.tw/p/412-1000-324.php?Lang=zh-tw) · [Official library site / 圖書館官網](https://www.lib.ncu.edu.tw/)
 - **Office / 國際事務處** Teaching and Research Building (TR), first floor / 教學研究大樓一樓（1F）. Accept the longer building name 教學研究綜合大樓 with the correct floor. [Official Office address / 國際事務處地址](https://oia.ncu.edu.tw/p/412-1026-2184.php?Lang=en)
 
 The arrival check passes when at least four of five people complete **both** tasks unaided and zero wrong-building choices occur across all ten attempts. Count wrong choices even when the final answer is correct.
