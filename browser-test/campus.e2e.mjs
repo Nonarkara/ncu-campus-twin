@@ -374,6 +374,28 @@ test('shares a bilingual destination and restores the directory with Back', asyn
   await expect(page.locator('.shared-detail')).toHaveCount(0);
 });
 
+test('shows the office answer while campus geometry is delayed and waits for painted buildings', async ({ page }) => {
+  let releaseCampus;
+  const campusBlocked = new Promise(resolve => { releaseCampus = resolve; });
+  await page.route('**/data/campus.json', async route => {
+    await campusBlocked;
+    await route.continue();
+  });
+  try {
+    await page.goto('/?place=international-affairs&lang=en');
+    const office = page.getByRole('region', { name: 'Office of International Affairs' });
+    await expect(office.getByText('Teaching and Research Building (TR), first floor')).toBeVisible();
+    await expect(office.getByRole('link', { name: 'Official page' })).toHaveAttribute('href', /oia\.ncu\.edu\.tw/);
+    await expect(page.locator('#map canvas')).toHaveCount(1);
+    await expect(page.locator('#map')).toHaveAttribute('data-map-ready', 'false');
+    await expect(office.getByRole('button', { name: 'Show building on map' })).toHaveCount(0);
+  } finally {
+    releaseCampus();
+  }
+  await expect(page.locator('#map')).toHaveAttribute('data-map-ready', 'true', { timeout: 15_000 });
+  await expect(page.getByRole('button', { name: 'Show building on map' })).toBeVisible();
+});
+
 test('keeps a fresh destination legible without a map and handles an obsolete link', async ({ page }) => {
   await page.route('**/data/campus.json', route => route.abort());
   await page.goto('/?place=international-affairs&lang=zh-Hant');

@@ -41,8 +41,7 @@ const assets = await Promise.all(files.map(async path => {
   return { path, sha256: received };
 }));
 
-const journeys = [];
-for (const engine of [chromium, webkit]) {
+async function verifyEngine(engine) {
   const browser = await engine.launch();
   try {
     const context = await browser.newContext({
@@ -104,15 +103,28 @@ for (const engine of [chromium, webkit]) {
     const issues = releaseBrowserIssues(errors, glyphFailures, blockedConnections);
     assert.deepEqual(issues.blockedConnections, [], `${engine.name()} reported blocked app connections`);
     assert.deepEqual(issues.unexpectedErrors, [], `${engine.name()} reported unexpected page errors`);
-    journeys.push({ engine: engine.name(), viewport: '390×844', destinationLinks: 2, fieldDownloads: pdfs.size,
-      glyphService: issues.glyphService });
+    return { engine: engine.name(), viewport: '390×844', destinationLinks: 2, fieldDownloads: pdfs.size,
+      glyphService: issues.glyphService };
   } finally {
     await browser.close();
   }
 }
-// A glyph-provider fault does not fail the release, so say it out loud rather than burying it.
-const glyphService = glyphServiceSummary(journeys);
+const engines = [chromium, webkit];
+const journeys = [];
+const failedEngines = [];
+for (const engine of engines) {
+  try {
+    journeys.push(await verifyEngine(engine));
+  } catch (error) {
+    failedEngines.push({ engine: engine.name(), error: error.message });
+    console.error(`${engine.name()} release verification failed: ${error.message}`);
+  }
+}
+
+const glyphService = glyphServiceSummary(journeys, engines.map(engine => engine.name()));
 if (glyphService.requestFailures || glyphService.pageErrors) {
   console.error(`Map glyph service: ${glyphService.requestFailures} failed request(s) and ${glyphService.pageErrors} page error(s) in ${glyphService.engines.join(', ')}. Map labels may be missing. This does not fail the release.`);
 }
-console.log(JSON.stringify({ checkedAt: new Date().toISOString(), origin: base.origin, health, assets, journeys, glyphService }, null, 2));
+console.log(JSON.stringify({ checkedAt: new Date().toISOString(), origin: base.origin, health, assets, journeys,
+  failedEngines, glyphService }, null, 2));
+if (glyphService.status === 'incomplete') process.exitCode = 1;

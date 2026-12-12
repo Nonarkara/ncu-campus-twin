@@ -40,22 +40,30 @@ describe('production release browser diagnostics', () => {
 });
 
 describe('glyph service summary', () => {
-  it('is silent when no engine saw a glyph fault', () => {
+  const engines = ['chromium', 'webkit'];
+  const clean = { requestFailures: [], pageErrors: [] };
+  const degraded = { requestFailures: [matchingFailure], pageErrors: [webkit] };
+
+  it('reports clean only when every engine supplied diagnostics', () => {
     expect(glyphServiceSummary([
-      { engine: 'chromium', glyphService: { requestFailures: [], pageErrors: [] } },
-      { engine: 'webkit', glyphService: { requestFailures: [], pageErrors: [] } },
-    ])).toEqual({ requestFailures: 0, pageErrors: 0, engines: [] });
+      { engine: 'chromium', glyphService: clean }, { engine: 'webkit', glyphService: clean },
+    ], engines)).toEqual({ status: 'clean', requestFailures: 0, pageErrors: 0, engines: [], missingEngines: [] });
   });
 
-  it('names the engines that saw faults, so a tolerated outage cannot hide', () => {
+  it('names the engines that saw a provider fault', () => {
     expect(glyphServiceSummary([
-      { engine: 'chromium', glyphService: { requestFailures: [matchingFailure], pageErrors: [webkit] } },
-      { engine: 'webkit', glyphService: { requestFailures: [], pageErrors: [] } },
-    ])).toEqual({ requestFailures: 1, pageErrors: 1, engines: ['chromium'] });
+      { engine: 'chromium', glyphService: clean }, { engine: 'webkit', glyphService: degraded },
+    ], engines)).toEqual({
+      status: 'provider-degraded', requestFailures: 1, pageErrors: 1, engines: ['webkit'], missingEngines: [],
+    });
   });
 
-  it('treats a journey with no glyph record as clean', () => {
-    expect(glyphServiceSummary([{ engine: 'chromium' }])).toEqual({ requestFailures: 0, pageErrors: 0, engines: [] });
-    expect(glyphServiceSummary([])).toEqual({ requestFailures: 0, pageErrors: 0, engines: [] });
+  it('keeps provider faults visible when another engine supplied no evidence', () => {
+    expect(glyphServiceSummary([
+      { engine: 'chromium' }, { engine: 'webkit', glyphService: degraded },
+    ], engines)).toEqual({
+      status: 'incomplete', requestFailures: 1, pageErrors: 1, engines: ['webkit'], missingEngines: ['chromium'],
+    });
+    expect(glyphServiceSummary([], engines).missingEngines).toEqual(engines);
   });
 });
