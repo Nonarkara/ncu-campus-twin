@@ -386,6 +386,23 @@ test('keeps a fresh destination legible without a map and handles an obsolete li
   await expect(page.getByRole('tabpanel').getByRole('searchbox')).toBeVisible();
 });
 
+test('inspects the marked cell by keyboard and keeps its dated observations and download', async ({ page }) => {
+  await page.goto('/?field=ndvi-1fg0ttv&lang=en');
+  const card = page.getByRole('region', { name: 'Vegetation field check', exact: true });
+  const inspect = card.getByRole('button', { name: 'Inspect marked cell' });
+  await inspect.focus();
+  await page.keyboard.press('Enter');
+  const reading = card.locator('.field-cell-reading');
+  await expect(reading).toContainText('2025-11-15 · NDVI 0.451');
+  await expect(reading).toContainText('NDVI change -0.328');
+  await expect(reading).toContainText('NDVI change -0.314');
+  const comparisons = page.getByRole('group', { name: 'Compare satellite passes' }).filter({ visible: true });
+  await comparisons.getByRole('button', { name: '2026-11-05' }).click();
+  await expect(reading).toContainText('NDVI change -0.328');
+  await expect(reading).not.toContainText('NDVI change -0.314');
+  await expect(card.getByRole('link', { name: 'Download PDF' })).toHaveAttribute('href', '/field/ndvi-1fg0ttv/en.pdf');
+});
+
 test('opens a dated field card from a fresh URL and rejects an obsolete edition', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('tab', { name: 'Twin' }).click();

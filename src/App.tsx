@@ -1419,7 +1419,7 @@ export function App() {
           }}
           dock={libraryDock ? { ...libraryDock, time: taipei(new Date(libraryDock.at)).hm } : null} />}
         {archivedField && <ArchivedFieldDetails edition={archivedField} l={l} />}
-        {field && <FieldDetails area={field} l={l} onClose={() => exitLink('twin')} onMap={trigger => {
+        {field && <FieldDetails key={field.id} area={field} view={vegetationView} l={l} onClose={() => exitLink('twin')} onMap={trigger => {
           setFocusCoord(previous => ({ coord: field.coord, cells: field.cells, seq: (previous?.seq ?? 0) + 1 }));
           if (!layers.has('green')) setLayers(previous => new Set([...previous, 'green']));
           showMap(trigger);
