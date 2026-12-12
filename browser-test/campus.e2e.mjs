@@ -398,6 +398,14 @@ test('inspects the marked cell by keyboard and keeps its dated observations and 
   await expect(reading).toContainText('NDVI change -0.314');
   await reading.getByRole('button', { name: 'Next cell' }).click();
   await expect(reading).toContainText('Selected cell');
+  const sketch = card.locator('.field-sketch');
+  await expect.poll(() => sketch.evaluate(canvas => {
+    const screen = canvas.toDataURL();
+    window.dispatchEvent(new Event('beforeprint'));
+    const printed = canvas.toDataURL();
+    window.dispatchEvent(new Event('afterprint'));
+    return printed !== screen && canvas.toDataURL() === screen;
+  })).toBe(true);
   await reading.getByRole('button', { name: 'Previous cell' }).click();
   await expect(reading).toContainText('Marked cell');
   const comparisons = page.getByRole('group', { name: 'Compare satellite passes' }).filter({ visible: true });

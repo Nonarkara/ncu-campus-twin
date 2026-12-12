@@ -75,35 +75,46 @@ function FieldSketch({ area, l, selected, onSelect }: {
     const south = Math.min(...points.map(point => point[1]));
     const longitudeScale = Math.cos(north * Math.PI / 180);
     const scale = Math.min(184 / ((east - west) * longitudeScale), 132 / (north - south));
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#fbf6e8';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#213236';
-    ctx.font = '20px sans-serif';
-    ctx.fillText('N ↑', 193, 25);
-    ctx.fillStyle = '#914331';
-    ctx.strokeStyle = '#fbf6e8';
-    cellPaths.current = rings.map((ring, index) => {
-      const path = new Path2D();
-      ring.forEach(([lon, lat], i) => {
-        const x = 16 + (lon - west) * longitudeScale * scale;
-        const y = 14 + (north - lat) * scale;
-        if (i === 0) path.moveTo(x, y);
-        else path.lineTo(x, y);
+    const draw = (activeCell: number | null) => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#fbf6e8';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#213236';
+      ctx.font = '20px sans-serif';
+      ctx.fillText('N ↑', 193, 25);
+      ctx.fillStyle = '#914331';
+      ctx.strokeStyle = '#fbf6e8';
+      cellPaths.current = rings.map((ring, index) => {
+        const path = new Path2D();
+        ring.forEach(([lon, lat], i) => {
+          const x = 16 + (lon - west) * longitudeScale * scale;
+          const y = 14 + (north - lat) * scale;
+          if (i === 0) path.moveTo(x, y);
+          else path.lineTo(x, y);
+        });
+        path.closePath();
+        ctx.fillStyle = index === activeCell ? '#213236' : '#914331';
+        ctx.fill(path);
+        ctx.stroke(path);
+        return path;
       });
-      path.closePath();
-      ctx.fillStyle = index === selected ? '#213236' : '#914331';
-      ctx.fill(path);
-      ctx.stroke(path);
-      return path;
-    });
-    const [lon, lat] = area.coord;
-    ctx.beginPath();
-    ctx.arc(16 + (lon - west) * longitudeScale * scale, 14 + (north - lat) * scale, 4, 0, Math.PI * 2);
-    ctx.fillStyle = '#213236';
-    ctx.lineWidth = 2;
-    ctx.fill();
-    ctx.stroke();
+      const [lon, lat] = area.coord;
+      ctx.beginPath();
+      ctx.arc(16 + (lon - west) * longitudeScale * scale, 14 + (north - lat) * scale, 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#213236';
+      ctx.lineWidth = 2;
+      ctx.fill();
+      ctx.stroke();
+    };
+    const beforePrint = () => draw(null);
+    const afterPrint = () => draw(selected);
+    draw(selected);
+    window.addEventListener('beforeprint', beforePrint);
+    window.addEventListener('afterprint', afterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', beforePrint);
+      window.removeEventListener('afterprint', afterPrint);
+    };
   }, [area, selected]);
   return <canvas className="field-sketch" ref={sketch} width={244} height={158} role="img"
     onClick={event => {
