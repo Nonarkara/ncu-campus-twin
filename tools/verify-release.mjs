@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { chromium, webkit } from 'playwright';
+import { isOpenFreeMapGlyph, releaseBrowserIssues } from './release-browser-issues.mjs';
 
 const base = new URL(process.argv[2] ?? 'https://ncu.nonarkara.org');
 const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
@@ -48,24 +49,48 @@ for (const engine of [chromium, webkit]) {
       viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
       reducedMotion: 'reduce', locale: 'en-US', acceptDownloads: true,
     });
-    const page = await context.newPage();
     const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
+    const glyphFailures = [];
+    const blockedConnections = [];
+    context.on('requestfailed', request => {
+      const url = request.url();
+      const reason = request.failure()?.errorText;
+      if (isOpenFreeMapGlyph(url) && reason && !/cancell?ed|ERR_ABORTED/i.test(reason)) {
+        glyphFailures.push({ url, reason });
+      }
+    });
+    context.on('response', response => {
+      const url = response.url();
+      const status = response.status();
+      if (isOpenFreeMapGlyph(url) && status >= 400) glyphFailures.push({ url, status });
+    });
+    await context.exposeFunction('recordBlockedConnection', uri => { blockedConnections.push(uri); });
+    await context.addInitScript(() => {
+      document.addEventListener('securitypolicyviolation', event => {
+        if (event.disposition === 'enforce' && event.effectiveDirective === 'connect-src') {
+          window.recordBlockedConnection(event.blockedURI);
+        }
+      });
+    });
     const go = async path => {
+      // Preserve in-flight requests from earlier journeys for their diagnostics.
+      const page = await context.newPage();
+      page.on('pageerror', error => errors.push(error.message));
       const response = await page.goto(new URL(path, base).href, { waitUntil: 'domcontentloaded', timeout: 30000 });
       assert.equal(response?.status(), 200, path);
+      return page;
     };
 
-    await go('/?place=library&lang=en');
-    const library = page.getByRole('region', { name: 'Library', exact: true });
+    const libraryPage = await go('/?place=library&lang=en');
+    const library = libraryPage.getByRole('region', { name: 'Library', exact: true });
     await library.getByText('Main Library', { exact: true }).waitFor();
-    await go('/?place=international-affairs&lang=zh-Hant');
-    const office = page.getByRole('region', { name: '國際事務處', exact: true });
+    const officePage = await go('/?place=international-affairs&lang=zh-Hant');
+    const office = officePage.getByRole('region', { name: '國際事務處', exact: true });
     await office.getByText('教學研究大樓一樓', { exact: true }).waitFor();
 
     for (const edition of editions) {
       for (const language of ['en', 'zh-Hant']) {
-        await go(`/?field=${edition.id}&lang=${language}`);
+        const page = await go(`/?field=${edition.id}&lang=${language}`);
         const name = language === 'en' ? 'Download PDF' : '下載 PDF';
         const link = page.getByRole('link', { name, exact: true });
         await link.waitFor();
@@ -76,8 +101,11 @@ for (const engine of [chromium, webkit]) {
         assert.equal(hash(await readFile(await download.path())), pdfs.get(path), path);
       }
     }
-    assert.deepEqual(errors, []);
-    journeys.push({ engine: engine.name(), viewport: '390×844', destinationLinks: 2, fieldDownloads: pdfs.size });
+    const issues = releaseBrowserIssues(errors, glyphFailures, blockedConnections);
+    assert.deepEqual(issues.blockedConnections, [], `${engine.name()} reported blocked app connections`);
+    assert.deepEqual(issues.unexpectedErrors, [], `${engine.name()} reported unexpected page errors`);
+    journeys.push({ engine: engine.name(), viewport: '390×844', destinationLinks: 2, fieldDownloads: pdfs.size,
+      glyphService: issues.glyphService });
   } finally {
     await browser.close();
   }
