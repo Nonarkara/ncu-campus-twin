@@ -84,6 +84,7 @@ function FieldSketch({ area, l, selected, onSelect }: {
       ctx.fillText('N ↑', 193, 25);
       ctx.fillStyle = '#914331';
       ctx.strokeStyle = '#fbf6e8';
+      ctx.lineWidth = 1;
       cellPaths.current = rings.map((ring, index) => {
         const path = new Path2D();
         ring.forEach(([lon, lat], i) => {

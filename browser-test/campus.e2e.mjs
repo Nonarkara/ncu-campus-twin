@@ -390,6 +390,8 @@ test('inspects the marked cell by keyboard and keeps its dated observations and 
   await page.goto('/?field=ndvi-1fg0ttv&lang=en');
   const card = page.getByRole('region', { name: 'Vegetation field check', exact: true });
   const inspect = card.getByRole('button', { name: 'Inspect marked cell' });
+  const sketch = card.locator('.field-sketch');
+  const originalPrintSketch = await sketch.evaluate(canvas => canvas.toDataURL());
   await inspect.focus();
   await page.keyboard.press('Enter');
   const reading = card.locator('.field-cell-reading');
@@ -398,14 +400,13 @@ test('inspects the marked cell by keyboard and keeps its dated observations and 
   await expect(reading).toContainText('NDVI change -0.314');
   await reading.getByRole('button', { name: 'Next cell' }).click();
   await expect(reading).toContainText('Selected cell');
-  const sketch = card.locator('.field-sketch');
-  await expect.poll(() => sketch.evaluate(canvas => {
+  await expect.poll(() => sketch.evaluate((canvas, original) => {
     const screen = canvas.toDataURL();
     window.dispatchEvent(new Event('beforeprint'));
     const printed = canvas.toDataURL();
     window.dispatchEvent(new Event('afterprint'));
-    return printed !== screen && canvas.toDataURL() === screen;
-  })).toBe(true);
+    return printed === original && printed !== screen && canvas.toDataURL() === screen;
+  }, originalPrintSketch)).toBe(true);
   await reading.getByRole('button', { name: 'Previous cell' }).click();
   await expect(reading).toContainText('Marked cell');
   const comparisons = page.getByRole('group', { name: 'Compare satellite passes' }).filter({ visible: true });
