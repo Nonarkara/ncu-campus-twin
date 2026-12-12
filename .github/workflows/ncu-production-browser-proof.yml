@@ -1,0 +1,28 @@
+name: NCU production browser proof
+
+on:
+  push:
+    branches: [codex/ncu-production-browser-check]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9950df9010828d2a9aba9235c2eea34102d8297b
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Verify the current production release
+        run: node tools/verify-release.mjs | tee production-proof.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ncu-production-proof
+          path: production-proof.json
+          if-no-files-found: ignore
