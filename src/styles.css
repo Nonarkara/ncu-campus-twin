@@ -453,6 +453,7 @@ p.map-loading { position: absolute; left: 12px; bottom: 12px; margin: 0; font-si
 .share-url { width: 100%; min-width: 0; font-size: 16px; }
 .field-figure { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; margin: 8px 0; }
 .field-figure figcaption { overflow-wrap: anywhere; }
+.field-figure a { white-space: nowrap; }
 .field-sketch { width: 122px; height: 79px; }
 .field-cell-reading { border-block-start: 1px solid var(--line); padding-block: 2px 4px; }
 .field-cell-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0 8px; }
