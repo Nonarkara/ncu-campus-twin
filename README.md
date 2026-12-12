@@ -113,6 +113,6 @@ The field page offers its localized A4 PDF beside Print. When a satellite snapsh
 With the app running locally, use `node tools/export-field-pdf.mjs http://127.0.0.1:5173 ndvi-1fg0ttv <new-output-directory>` to render review copies. Publish a new edition after checking its cell membership, scene dates, both one-page PDFs, and the source links. Keep previous edition files available.
 
 - `npm run deploy` checks a clean, current `origin/main` checkout before and after the test suite.
-- `npm --silent run verify:release > release-proof.json` checks the live commit, static bytes, and link and download journeys in Chromium and WebKit. Install those browser engines first.
+- `npm --silent run verify:release > release-proof.json` checks the live commit, static bytes, and link and download journeys in Chromium and WebKit. Install those browser engines first. The proof records OpenFreeMap glyph request failures separately. A matching glyph CORS error is a provider diagnostic. Unexpected page errors, app connection-policy violations, and asset or journey failures fail verification.
 - `npm run bench:arrival -- <baseline-dist> <baseline-sha> <candidate-dist> <candidate-sha> <timings.json>` compares built versions that both support shared destination links. Read the render timestamps and the test detection timestamps separately.
 - [Bilingual campus pilot guide](docs/campus-pilot.md)
