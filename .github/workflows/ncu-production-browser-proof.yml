@@ -1,0 +1,43 @@
+name: NCU production browser proof
+
+on:
+  push:
+    branches: [codex/ncu-production-browser-check]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: proof-driver
+      - uses: actions/checkout@v4
+        with:
+          ref: 465cc8d8186c5c411e1308bd4fd4213485ef1d99
+          path: deployed
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: deployed/package-lock.json
+      - run: npm ci
+        working-directory: deployed
+      - run: npm run build
+        working-directory: deployed
+      - run: npx playwright install --with-deps chromium webkit
+        working-directory: deployed
+      - name: Verify the production release and field interaction
+        working-directory: deployed
+        shell: bash
+        run: |
+          node tools/verify-release.mjs | tee production-proof.json
+          cp ../proof-driver/verify-field-cell-live.mjs .
+          node verify-field-cell-live.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ncu-1.0.10-proof
+          path: |
+            deployed/production-proof.json
+            deployed/field-cell-proof/
+          if-no-files-found: ignore
