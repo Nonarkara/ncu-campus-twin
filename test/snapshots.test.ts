@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { isCampusLayersSnapshot, isCampusSnapshot, isEcoSnapshot, isTerrainWetnessSnapshot, isNbsSnapshot, isNdviSnapshot,
+import { isCampusLayersSnapshot, isCampusSnapshot, isChmSnapshot, isEcoSnapshot, isFloodRiskSnapshot, isHillTerrainSnapshot, isLstSnapshot, isTerrainWetnessSnapshot, isNbsSnapshot, isNdviSnapshot,
   isSolarSeason, isSolarSnapshot, isSurroundingsSnapshot, isZhongliBoundary } from '../src/shared/snapshots';
 
 const fixture = (id: string) => JSON.parse(readFileSync(new URL(`../public/data/${id}.json`, import.meta.url), 'utf8'));
@@ -10,6 +10,10 @@ it.each([
   ['campus-layers', isCampusLayersSnapshot],
   ['eco', isEcoSnapshot],
   ['terrain-wetness', isTerrainWetnessSnapshot],
+  ['hill-terrain', isHillTerrainSnapshot],
+  ['chm', isChmSnapshot],
+  ['lst', isLstSnapshot],
+  ['flood-risk', isFloodRiskSnapshot],
   ['nbs', isNbsSnapshot],
   ['ndvi', isNdviSnapshot],
   ['solar', isSolarSnapshot],
@@ -44,6 +48,22 @@ it('validates wetness bounds, uniqueness, dates and summaries against the actual
   const badLocation = fixture('terrain-wetness');
   badLocation.grid.features[0].geometry.coordinates = [0, 0];
   expect(isTerrainWetnessSnapshot(badLocation)).toBe(false);
+});
+
+it('validates hill summary arithmetic and rejects inconsistent campus stats', () => {
+  const hills = fixture('hill-terrain');
+  expect(hills.summary.highest.e).toBe(hills.summary.elevationMaxM);
+  expect(Math.abs(hills.summary.reliefM - (hills.summary.elevationMaxM - hills.summary.elevationMinM))).toBeLessThanOrEqual(0.15);
+  expect(hills.summary.campusElevationMaxM - hills.summary.campusElevationMinM).toBeGreaterThan(30); // real within-campus relief
+  const wrongMean = fixture('hill-terrain');
+  wrongMean.summary.campusElevationMeanM = wrongMean.summary.campusElevationMaxM + 50;
+  expect(isHillTerrainSnapshot(wrongMean)).toBe(false);
+  const wrongRelief = fixture('hill-terrain');
+  wrongRelief.summary.reliefM += 5;
+  expect(isHillTerrainSnapshot(wrongRelief)).toBe(false);
+  const badTier = fixture('hill-terrain');
+  badTier.meta.tier = 'observed';
+  expect(isHillTerrainSnapshot(badTier)).toBe(false);
 });
 
 it('isolates a bad district snapshot from usable roads and waterways', () => {

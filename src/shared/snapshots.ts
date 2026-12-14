@@ -177,6 +177,99 @@ export function isTerrainWetnessSnapshot(data: unknown): data is TerrainWetnessS
   return valid && seen.size === data.summary.cells && min === data.summary.min && max === data.summary.max && min < max;
 }
 
+export interface HillTerrainSnapshot {
+  meta: {
+    source: string; sourceUrl: string; checksum: string; tier: 'modeled'; asOf: string;
+    resolutionM: 30; publishedStepM: number;
+    bounds: [number, number, number, number]; campusBox: [number, number, number, number];
+  };
+  summary: {
+    cells: number; elevationMinM: number; elevationMaxM: number; elevationMeanM: number; reliefM: number;
+    campusElevationMinM: number; campusElevationMaxM: number; campusElevationMeanM: number; ridgeAboveCampusM: number;
+    highest: { e: number; at: [number, number] };
+    upstreamCells: number; upstreamSharePct: number; upstreamExternalCells: number; upstreamExternalAreaKm2: number;
+    upstreamAreaKm2: number; campusDownslopeBearingDeg: number | null;
+  };
+  grid: FeatureCollection<Point, { e: number; s: number }>;
+}
+
+export function isHillTerrainSnapshot(data: unknown): data is HillTerrainSnapshot {
+  if (!record(data) || !record(data.meta) || data.meta.tier !== 'modeled' || !source(data.meta) ||
+    !text(data.meta.asOf) || !/^\d{4}-\d{2}-\d{2}$/.test(data.meta.asOf) ||
+    new Date(data.meta.asOf).toJSON()?.slice(0, 10) !== data.meta.asOf ||
+    !text(data.meta.sourceUrl) || !data.meta.sourceUrl.startsWith('https://copernicus-dem-30m.s3.amazonaws.com/') ||
+    !text(data.meta.checksum) || !/^[a-f0-9]{64}$/.test(data.meta.checksum) || data.meta.resolutionM !== 30 ||
+    !finite(data.meta.publishedStepM) || data.meta.publishedStepM <= 0 ||
+    !extent(data.meta.bounds) || !extent(data.meta.campusBox) ||
+    !record(data.summary) || !record(data.summary.highest) ||
+    !finite(data.summary.cells) || !Number.isInteger(data.summary.cells) || data.summary.cells <= 0 ||
+    !finite(data.summary.elevationMinM) || !finite(data.summary.elevationMaxM) || !finite(data.summary.elevationMeanM) ||
+    !finite(data.summary.reliefM) || Math.abs(data.summary.reliefM - (data.summary.elevationMaxM - data.summary.elevationMinM)) > 0.15 ||
+    !finite(data.summary.campusElevationMinM) || !finite(data.summary.campusElevationMaxM) || !finite(data.summary.campusElevationMeanM) ||
+    !(data.summary.campusElevationMinM <= data.summary.campusElevationMeanM && data.summary.campusElevationMeanM <= data.summary.campusElevationMaxM) ||
+    !finite(data.summary.ridgeAboveCampusM) ||
+    !finite(data.summary.highest.e) || data.summary.highest.e !== data.summary.elevationMaxM ||
+    !Array.isArray(data.summary.highest.at) || !position(data.summary.highest.at) || !inExtent(data.summary.highest.at, data.meta.bounds) ||
+    !finite(data.summary.upstreamCells) || !finite(data.summary.upstreamSharePct) ||
+    !finite(data.summary.upstreamExternalCells) || data.summary.upstreamExternalCells < 0 ||
+    !finite(data.summary.upstreamExternalAreaKm2) || !finite(data.summary.upstreamAreaKm2) ||
+    !(data.summary.campusDownslopeBearingDeg === null ||
+      (finite(data.summary.campusDownslopeBearingDeg) && data.summary.campusDownslopeBearingDeg >= 0 && data.summary.campusDownslopeBearingDeg < 360))) return false;
+  const box = data.meta.bounds;
+  const seen = new Set<string>();
+  const valid = features(data.grid, f => {
+    if (!record(f.properties) || !finite(f.properties.e) || !finite(f.properties.s) || f.properties.s < 0 || f.properties.s >= 90 ||
+      !record(f.geometry) || f.geometry.type !== 'Point' ||
+      !Array.isArray(f.geometry.coordinates) || !position(f.geometry.coordinates) || !inExtent(f.geometry.coordinates, box)) return false;
+    const key = f.geometry.coordinates.slice(0, 2).join(',');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return valid && seen.size === data.summary.cells;
+}
+
+/** Salvaged recovery layers (2026-12): stats only, no map layer yet. Guards check the meta numbers the Twin rows print. */
+export interface ChmSnapshot {
+  meta: {
+    source: string; tier: 'modeled'; fetchedAt: string;
+    structure: { cells: number; max_m: number }; vegetation: { cells: number; max_m: number };
+    combined: { cells: number; max_m: number };
+  };
+}
+export interface LstSnapshot {
+  meta: {
+    source: string; tier: 'modeled'; fetchedAt: string;
+    cells_valid: number; lst_min_c: number | null; lst_max_c: number | null; lst_mean_c: number | null;
+  };
+}
+export interface FloodRiskSnapshot {
+  meta: { source: string; tier: 'modeled'; fetchedAt: string; method: string };
+  campus_summary: {
+    cells: number; risk_mean: number; risk_min: number; risk_max: number;
+    risk_distribution: { low: number; medium: number; high: number };
+  };
+}
+
+const numBlock = (v: unknown, keys: string[]) => record(v) && keys.every(k => finite(v[k]));
+export function isChmSnapshot(data: unknown): data is ChmSnapshot {
+  return record(data) && record(data.meta) && data.meta.tier === 'modeled' && text(data.meta.source) && text(data.meta.fetchedAt) &&
+    numBlock(data.meta.combined, ['cells', 'max_m']) && numBlock(data.meta.structure, ['cells', 'max_m']) && numBlock(data.meta.vegetation, ['cells', 'max_m']);
+}
+export function isLstSnapshot(data: unknown): data is LstSnapshot {
+  return record(data) && record(data.meta) && data.meta.tier === 'modeled' && text(data.meta.source) && text(data.meta.fetchedAt) &&
+    finite(data.meta.cells_valid) && data.meta.cells_valid > 0 &&
+    (data.meta.lst_min_c === null || finite(data.meta.lst_min_c)) && (data.meta.lst_max_c === null || finite(data.meta.lst_max_c)) &&
+    (data.meta.lst_mean_c === null || finite(data.meta.lst_mean_c));
+}
+export function isFloodRiskSnapshot(data: unknown): data is FloodRiskSnapshot {
+  return record(data) && record(data.meta) && data.meta.tier === 'modeled' && text(data.meta.source) && text(data.meta.fetchedAt) && text(data.meta.method) &&
+    record(data.campus_summary) && finite(data.campus_summary.cells) && data.campus_summary.cells > 0 &&
+    finite(data.campus_summary.risk_mean) && finite(data.campus_summary.risk_min) && finite(data.campus_summary.risk_max) &&
+    record(data.campus_summary.risk_distribution) &&
+    finite(data.campus_summary.risk_distribution.low) && finite(data.campus_summary.risk_distribution.medium) && finite(data.campus_summary.risk_distribution.high);
+}
+
 export function isNdviSnapshot(data: unknown): data is Ndvi {
   const scene = (value: unknown) => record(value) && text(value.id) && text(value.date) &&
     (value.sourceUrl === undefined || text(value.sourceUrl) && /^https:\/\/sentinel-cogs\.s3\.us-west-2\.amazonaws\.com\//.test(value.sourceUrl));

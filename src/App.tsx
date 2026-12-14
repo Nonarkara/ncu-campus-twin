@@ -41,7 +41,7 @@ import { HeadwayStrip, HourlyStrip, IslandChart, SolarSeasons, type MetricKey } 
 import { NewsCorpusPanel, NewsTicker } from './NewsWire';
 import { NbsInspector } from './NbsInspector';
 import { fetchFeed } from './shared/fetch-feed';
-import { isCampusSnapshot, isEcoSnapshot, isTerrainWetnessSnapshot, isNbsSnapshot, isSolarSnapshot, isSolarSeason, isNdviSnapshot, isCampusLayersSnapshot, type SolarSnapshot } from './shared/snapshots';
+import { isCampusSnapshot, isEcoSnapshot, isTerrainWetnessSnapshot, isHillTerrainSnapshot, isChmSnapshot, isLstSnapshot, isFloodRiskSnapshot, isNbsSnapshot, isSolarSnapshot, isSolarSeason, isNdviSnapshot, isCampusLayersSnapshot, type SolarSnapshot } from './shared/snapshots';
 import { useSnapshot } from './useSnapshot';
 
 const POLL_INTERVAL = 5 * 60 * 1000;
@@ -987,6 +987,10 @@ export function App() {
   const [dirAttempt, setDirAttempt] = useState(0);
   const [layers, setLayers] = useState<Set<Layer>>(() => new Set<Layer>(['b3d', 'nbs', 'green', 'water', 'flow']));
   const terrain = useSnapshot('/data/terrain-wetness.json', isTerrainWetnessSnapshot, lens === 'twin' && layers.has('drainage'));
+  const hills = useSnapshot('/data/hill-terrain.json', isHillTerrainSnapshot, lens === 'twin' && layers.has('hills'));
+  const chm = useSnapshot('/data/chm.json', isChmSnapshot, lens === 'twin');
+  const lst = useSnapshot('/data/lst.json', isLstSnapshot, lens === 'twin');
+  const flood = useSnapshot('/data/flood-risk.json', isFloodRiskSnapshot, lens === 'twin');
   const fieldPilot = useMemo(() => vegetationPilot(ndvi), [ndvi]);
   const field = link?.kind === 'field' && link.id === fieldPilot?.id ? fieldPilot : null;
   const archivedField = link?.kind === 'field' && !field && (ndvi || ndviSnapshot.error) ? findFieldEdition(link.id) : undefined;
@@ -1073,8 +1077,8 @@ export function App() {
     revealInspector();
   };
   const twin = useMemo(
-    () => ({ campusLayers, eco, ndvi, terrain, vegetationView, fieldCells: field?.cells, live, nbs, selectedNbsId, onSelectNbs: selectNbs, layers }),
-    [campusLayers, eco, ndvi, terrain, vegetationView, field, live, nbs, selectedNbsId, layers],
+    () => ({ campusLayers, eco, ndvi, terrain, hills, vegetationView, fieldCells: field?.cells, live, nbs, selectedNbsId, onSelectNbs: selectNbs, layers }),
+    [campusLayers, eco, ndvi, terrain, hills, vegetationView, field, live, nbs, selectedNbsId, layers],
   );
 
   useEffect(() => {
@@ -1445,6 +1449,10 @@ export function App() {
             onRetryLayers={campusLayerSnapshot.retry}
             ndvi={ndvi}
             terrain={terrain.data}
+            hills={hills.data}
+            chm={chm.data}
+            lst={lst.data}
+            flood={flood.data}
             vegetationView={vegetationView}
             onVegetationView={setVegetationView}
             live={live}

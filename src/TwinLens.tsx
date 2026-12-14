@@ -9,19 +9,20 @@ import type { Live } from './shared/live';
 import { SLOW_KMH, DOCK_EN } from './shared/live';
 import type { CampusData } from './shared/campus';
 import type { Directory } from './shared/directory';
-import type { TerrainWetnessSnapshot } from './shared/snapshots';
+import type { TerrainWetnessSnapshot, HillTerrainSnapshot, ChmSnapshot, LstSnapshot, FloodRiskSnapshot } from './shared/snapshots';
 import { NbsGallery, type NbsDataset } from './NbsInspector';
 
 import type { FeatureCollection, Polygon } from 'geojson';
 
 type L = 'en' | 'zh';
-export type Layer = 'green' | 'water' | 'drainage' | 'district' | 'bio' | 'flow' | 'b3d' | 'nbs' | 'students' | 'parking';
+export type Layer = 'green' | 'water' | 'drainage' | 'hills' | 'district' | 'bio' | 'flow' | 'b3d' | 'nbs' | 'students' | 'parking';
 export const LAYERS: { k: Layer; t: [string, string] }[] = [
   { k: 'b3d', t: ['3D', '立體'] },
   { k: 'nbs', t: ['NbS', '自然解方'] },
   { k: 'green', t: ['Green', '綠覆'] },
   { k: 'water', t: ['Water', '水系'] },
   { k: 'drainage', t: ['Drainage proxy', '排水代理'] },
+  { k: 'hills', t: ['Hills', '山丘地形'] },
   { k: 'district', t: ['District', '行政區界'] },
   { k: 'flow', t: ['Flow', '交通'] },
   { k: 'bio', t: ['Wildlife', '物種'] },
@@ -53,6 +54,13 @@ const surveyMonth = (blds: CampusData['buildings']['features']) => {
   return m ? `${m.slice(0, 4)}-${m.slice(4)}-01` : null;
 };
 const n0 = (v: number) => v.toLocaleString('en-US');
+/** 16-point compass from a downslope bearing in degrees (clockwise from north). */
+const COMPASS16: [string, string][] = [
+  ['N', '北'], ['NNE', '北東北'], ['NE', '東北'], ['ENE', '東北東'], ['E', '東'], ['ESE', '東南東'], ['SE', '東南'], ['SSE', '南南東'],
+  ['S', '南'], ['SSW', '南南西'], ['SW', '西南'], ['WSW', '西南西'], ['W', '西'], ['WNW', '西北西'], ['NW', '西北'], ['NNW', '北西北'],
+];
+const compass = (deg: number | null, l: L) =>
+  deg === null ? '—' : COMPASS16[Math.round(deg / 22.5) % 16][l === 'en' ? 0 : 1];
 
 const CLASS: Record<string, [string, string]> = {
   Insecta: ['insects', '昆蟲'], Aves: ['birds', '鳥類'], Magnoliopsida: ['flowering plants', '雙子葉植物'], Liliopsida: ['monocots', '單子葉植物'],
@@ -99,10 +107,12 @@ export function vegetationPilot(ndvi: Ndvi | null) {
   return { ...area, coord, scenes, threshold, id, edition };
 }
 
-export function TwinLens({ fieldPilot, onOpenField, eco, campusLayers, layerError, onRetryLayers, ndvi, terrain, vegetationView, onVegetationView, live, campus, dir, nbs, selectedNbsId, onSelectNbs, layers, onFocusCoord, onShowMap, l }: {
+export function TwinLens({ fieldPilot, onOpenField, eco, campusLayers, layerError, onRetryLayers, ndvi, terrain, hills, chm, lst, flood, vegetationView, onVegetationView, live, campus, dir, nbs, selectedNbsId, onSelectNbs, layers, onFocusCoord, onShowMap, l }: {
   fieldPilot: ReturnType<typeof vegetationPilot>; onOpenField: (id: string) => void;
   campusLayers: CampusLayers | null; layerError: boolean; onRetryLayers: () => void;
-  eco: Eco | null; ndvi: Ndvi | null; terrain: TerrainWetnessSnapshot | null; vegetationView: VegetationView; onVegetationView: (view: VegetationView) => void;
+  eco: Eco | null; ndvi: Ndvi | null; terrain: TerrainWetnessSnapshot | null;
+  hills: HillTerrainSnapshot | null; chm: ChmSnapshot | null; lst: LstSnapshot | null; flood: FloodRiskSnapshot | null;
+  vegetationView: VegetationView; onVegetationView: (view: VegetationView) => void;
   live: Live | null; campus: CampusData | null; dir: Directory | null;
   nbs: NbsDataset | null; selectedNbsId: string | null; onSelectNbs: (id: string) => void;
   layers: Set<Layer>; onFocusCoord?: (coord: [number, number], trigger?: HTMLButtonElement) => void; onShowMap: (trigger: HTMLButtonElement) => void; l: L;
@@ -296,6 +306,58 @@ export function TwinLens({ fieldPilot, onOpenField, eco, campusLayers, layerErro
               <small>
                 {terrain.meta.source} · {l === 'en' ? 'modeled on' : '模式處理'} {terrain.meta.asOf} ·{' '}
                 {l === 'en' ? '30 m nominal spacing · higher index indicates stronger terrain convergence' : '標稱網格 30 公尺・指數越高代表地形匯流傾向越強'}
+              </small>
+            </dd>
+          </div>
+        )}
+        {layers.has('hills') && hills && (
+          <div>
+            <dt>{l === 'en' ? 'Hills & catchment' : '山丘與集水區'}</dt>
+            <dd>
+              <b>{hills.summary.campusElevationMinM}–{hills.summary.campusElevationMaxM} m</b>{' '}
+              {l === 'en' ? 'across campus · mean' : '校園高度範圍・平均'}{' '}
+              <b>{hills.summary.campusElevationMeanM} m</b>
+              <small>
+                {l === 'en'
+                  ? `${hills.summary.elevationMinM}–${hills.summary.elevationMaxM} m in the surveyed area (${hills.summary.reliefM} m relief, highest cell at the south edge) · campus ground falls mainly ${compass(hills.summary.campusDownslopeBearingDeg, l)} · only ${hills.summary.upstreamExternalAreaKm2} km² outside campus drains through it — campus sheds water outward`
+                  : `調查區 ${hills.summary.elevationMinM}–${hills.summary.elevationMaxM} 公尺（高差 ${hills.summary.reliefM} 公尺，最高格位於南緣）・校園地面主要向${compass(hills.summary.campusDownslopeBearingDeg, l)}傾斜・校園外僅 ${hills.summary.upstreamExternalAreaKm2} 平方公里逕流流經校園——校園向外排水`}
+                <br />{hills.meta.source} · {l === 'en' ? 'modeled on' : '模式處理'} {hills.meta.asOf} ·{' '}
+                {l === 'en' ? 'Copernicus 30 m surface, published ~90 m · D8 flow routing' : 'Copernicus 30 公尺地表，約 90 公尺發布・D8 逕流路由'}
+              </small>
+            </dd>
+          </div>
+        )}
+        {chm && (
+          <div>
+            <dt>{l === 'en' ? 'Canopy height (CHM)' : '樹冠高度（CHM）'}</dt>
+            <dd>
+              <b>{n0(chm.meta.combined.cells)}</b> {l === 'en' ? 'cells (10 m) · tallest' : '格（10 公尺）・最高'} <b>{chm.meta.combined.max_m.toFixed(1)} m</b>
+              <small>
+                {l === 'en'
+                  ? `trees to ${chm.meta.vegetation.max_m.toFixed(1)} m · structures to ${chm.meta.structure.max_m.toFixed(1)} m`
+                  : `樹木最高 ${chm.meta.vegetation.max_m.toFixed(1)} 公尺・建築最高 ${chm.meta.structure.max_m.toFixed(1)} 公尺`}
+                <br />{chm.meta.source} · {l === 'en' ? 'modeled on' : '模式處理'} {chm.meta.fetchedAt.slice(0, 10)}
+              </small>
+            </dd>
+          </div>
+        )}
+        {lst && lst.meta.lst_mean_c !== null && (
+          <div>
+            <dt>{l === 'en' ? 'Surface temperature (LST)' : '地表溫度（LST）'}</dt>
+            <dd>
+              <b>{lst.meta.lst_mean_c.toFixed(1)} °C</b> {l === 'en' ? 'mean' : '平均'} · {lst.meta.lst_min_c?.toFixed(1)}–{lst.meta.lst_max_c?.toFixed(1)} °C
+              <small>{lst.meta.source} · {l === 'en' ? 'modeled on' : '模式處理'} {lst.meta.fetchedAt.slice(0, 10)} · {n0(lst.meta.cells_valid)} cells (30 m)</small>
+            </dd>
+          </div>
+        )}
+        {flood && (
+          <div>
+            <dt>{l === 'en' ? 'Flood-risk proxy' : '洪水風險代理指標'}</dt>
+            <dd>
+              <b>{n0(flood.campus_summary.risk_distribution.high)}</b> {l === 'en' ? 'high cells of' : '高風險格（共'} {n0(flood.campus_summary.cells)} {l === 'en' ? '' : '格）'} · {l === 'en' ? 'mean risk' : '平均風險'} <b>{flood.campus_summary.risk_mean.toFixed(2)}</b>
+              <small>
+                {l === 'en' ? 'TWI + 72 h rain weighting — relative susceptibility proxy, not a hydraulic model. ' : 'TWI 加 72 小時雨量加權——相對易淹代理指標，非水力模型。'}
+                {flood.meta.source} · {l === 'en' ? 'modeled on' : '模式處理'} {flood.meta.fetchedAt.slice(0, 10)}
               </small>
             </dd>
           </div>

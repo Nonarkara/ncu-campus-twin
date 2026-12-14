@@ -1,5 +1,5 @@
 import { useSnapshot } from './useSnapshot';
-import { isSurroundingsSnapshot, isZhongliBoundary, type TerrainWetnessSnapshot } from './shared/snapshots';
+import { isSurroundingsSnapshot, isZhongliBoundary, type TerrainWetnessSnapshot, type HillTerrainSnapshot } from './shared/snapshots';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Eco, Layer, Ndvi, VegetationView } from './TwinLens';
 import type { GeoJSON } from 'geojson';
@@ -36,6 +36,7 @@ export interface TwinData {
   campusLayers: CampusLayers | null;
   ndvi: Ndvi | null;
   terrain: { data: TerrainWetnessSnapshot | null; error: boolean; retry: () => void };
+  hills: { data: HillTerrainSnapshot | null; error: boolean; retry: () => void };
   vegetationView: VegetationView;
   fieldCells?: RepeatCell[];
   live: import('./shared/live').Live | null;
@@ -158,6 +159,8 @@ export function CampusMap({
   const campusTilt = lens === 'twin' && twin.layers.has('b3d');
   const terrainOn = lens === 'twin' && twin.layers.has('drainage');
   const terrain = twin.terrain.data;
+  const hillsOn = lens === 'twin' && twin.layers.has('hills');
+  const hills = twin.hills.data;
   const [photo, setPhoto] = useState(false);
   const [showLabels, setShowLabels] = useState(true);
   const [hoverText, setHoverText] = useState<string | null>(null);
@@ -262,7 +265,7 @@ export function CampusMap({
       });
 
       // Twin lens: Sentinel-2 NDVI grid, water network, wildlife pins, live docks, detectors, and NbS field dots
-      for (const id of ['ndvi', 'field-cells', 'drainage', 'water', 'bio', 'docks', 'vd', 'nbs', 'students', 'parking']) m.addSource(id, { type: 'geojson', data: EMPTY_FC });
+      for (const id of ['ndvi', 'field-cells', 'drainage', 'hills', 'water', 'bio', 'docks', 'vd', 'nbs', 'students', 'parking']) m.addSource(id, { type: 'geojson', data: EMPTY_FC });
       m.addLayer({ id: 'ndvi', type: 'fill', source: 'ndvi', layout: { visibility: 'none' }, paint: {
         'fill-color': ndviPaint('latest'), 'fill-antialias': false } });
       m.addLayer({ id: 'field-cells', type: 'line', source: 'field-cells', layout: { visibility: 'none' }, paint: {
@@ -333,6 +336,12 @@ export function CampusMap({
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 1.5, 17, 3, 19, 5],
           'circle-color': medici(0.7),
           'circle-opacity': 0.78,
+        } });
+      m.addLayer({ id: 'hills', type: 'circle', source: 'hills', layout: { visibility: 'none' },
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 2.2, 14, 2.6, 17, 3.4, 19, 4.5],
+          'circle-color': medici(0.6),
+          'circle-opacity': 0.6,
         } });
       m.addLayer({ id: 'bio', type: 'circle', source: 'bio', layout: { visibility: 'none' },
         paint: { 'circle-radius': 3.5, 'circle-color': GROUND, 'circle-stroke-color': ink(0.9), 'circle-stroke-width': 1.5 } });
@@ -424,7 +433,7 @@ export function CampusMap({
         },
       });
 
-      for (const id of ['docks', 'vd', 'bio', 'drainage']) {
+      for (const id of ['docks', 'vd', 'bio', 'drainage', 'hills']) {
         m.on('mousemove', id, (e: MapLayerMouseEvent) => { const f = e.features?.[0]; if (f) setHoverText(JSON.stringify({ kind: id, p: f.properties })); });
         m.on('mouseleave', id, () => setHoverText(null));
         // touch has no hover: a tap shows the same line
@@ -692,6 +701,18 @@ export function CampusMap({
     m.setLayoutProperty('drainage', 'visibility', terrainOn && terrain ? 'visible' : 'none');
   }, [ready, terrain, terrainOn]);
 
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !ready) return;
+    m.getSource<GeoJSONSource>('hills')?.setData(hills?.grid ?? EMPTY_FC);
+    if (hills) {
+      const { elevationMinM, elevationMaxM } = hills.summary;
+      m.setPaintProperty('hills', 'circle-color',
+        ['interpolate', ['linear'], ['get', 'e'], elevationMinM, medici(0.22), elevationMaxM, medici(0.98)]);
+    }
+    m.setLayoutProperty('hills', 'visibility', hillsOn && hills ? 'visible' : 'none');
+  }, [ready, hills, hillsOn]);
+
   // The district toggle opens the sourced extent. Closing it restores the prior campus view.
   useEffect(() => {
     const m = map.current;
@@ -802,7 +823,7 @@ export function CampusMap({
   const dock = hover?.kind === 'docks' ? twin.live?.docks.data.find(d => d.id === hover.p.id && d.coord) : undefined;
   const detector = hover?.kind === 'vd' ? twin.live?.road.data.find(f => f.id === hover.p.id) : undefined;
   const flowOn = lens === 'twin' && twin.layers.has('flow');
-  const parsed = (hover?.kind === 'docks' && (!flowOn || !dock)) || (hover?.kind === 'vd' && (!flowOn || !detector)) || (hover?.kind === 'drainage' && !terrainOn) ? null : hover;
+  const parsed = (hover?.kind === 'docks' && (!flowOn || !dock)) || (hover?.kind === 'vd' && (!flowOn || !detector)) || (hover?.kind === 'drainage' && !terrainOn) || (hover?.kind === 'hills' && !hillsOn) ? null : hover;
   if (parsed && (parsed.kind !== 'parking' || lens === 'twin' && twin.layers.has('parking'))) {
     if (parsed.kind === 'docks' && dock) {
       const d = dock;
@@ -817,6 +838,11 @@ export function CampusMap({
       legend = l === 'en'
         ? `Modeled wetness index ${p.twi} · surface ${p.e} m · downslope ${p.s}°`
         : `地形濕度指數 ${p.twi}（模式）・表面高程 ${p.e} 公尺・下坡坡度 ${p.s}°`;
+    } else if (parsed.kind === 'hills') {
+      const p = parsed.p;
+      legend = l === 'en'
+        ? `Elevation ${p.e} m · slope ${p.s}° (Copernicus surface, modeled)`
+        : `高程 ${p.e} 公尺・坡度 ${p.s}°（Copernicus 地表，模式）`;
     } else if (parsed.kind === 'parking') {
       const p = parsed.p;
       const name = p.name || PARKING_NAMES[p.kind as ParkingKind]?.[l === 'en' ? 0 : 1];
@@ -918,6 +944,15 @@ export function CampusMap({
               document.getElementById('twin-layer-drainage')?.focus({ preventScroll: true });
               twin.terrain.retry();
             }}>{l === 'en' ? 'Retry terrain' : '重試地形圖層'}</button>}</span>)}
+        {hillsOn && (hills
+          ? <span className="layer-key">{l === 'en' ? `Elevation ${hills.summary.elevationMinM}–${hills.summary.elevationMaxM} m · darker = higher.` : `高程 ${hills.summary.elevationMinM}–${hills.summary.elevationMaxM} 公尺・越深越高。`}</span>
+          : <span className="feed-notice"><span role="status">{twin.hills.error
+            ? (l === 'en' ? 'Hill terrain unavailable.' : '山丘地形暫無資料。')
+            : (l === 'en' ? 'Loading hill terrain…' : '正在載入山丘地形…')}</span>
+            {twin.hills.error && <button onClick={() => {
+              document.getElementById('twin-layer-hills')?.focus({ preventScroll: true });
+              twin.hills.retry();
+            }}>{l === 'en' ? 'Retry hills' : '重試山丘圖層'}</button>}</span>)}
         {showStudents && (
           <span className="layer-key">{l === 'en' ? 'Simulated students · dots locate walkers · zoom for 1.7 m figures' : '模擬學生・點為行人位置・放大可見 1.7 公尺人像'}</span>
         )}
