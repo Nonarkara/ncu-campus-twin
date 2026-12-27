@@ -126,6 +126,12 @@ export function WalkPanel({ map, en }: { map: CityMap; en: boolean }) {
         setLimit(m); setSelected(undefined);
       }}><i style={{background:colors[i]}}/>{m} {t('min','分')} <b>{result?.origin && !error ? reachable.filter(p => p.minutes <= m).length : '–'}</b></button>)}
     </div>
+    {result?.origin && !error && <button className="walk-suggest" aria-pressed={estimates}
+      onClick={() => { setEstimates(!estimates); setSelected(undefined); setKind(''); }}>
+      {estimates ? t('Including estimates · Direct only','含推估 · 僅直接連接') :
+        t('Direct connections · Show estimates','直接連接 · 顯示推估')}
+      {' · '}{(estimates ? connected : result.reachable).filter(p => p.minutes <= limit).length}
+    </button>}
     <button ref={toggle} className="walk-toggle" aria-expanded={panel} onClick={() => setPanel(!panel)}>
       {panel ? t('Map','地圖') : t('Destinations','目的地')} · {result?.origin && !error ? shown.length : '–'}
     </button>
