@@ -896,7 +896,19 @@ function MoveLens({
   );
 }
 
+const Taoyuan = lazy(() => import('./Taoyuan'));
+
 export function App() {
+  const query = new URLSearchParams(location.search);
+  if (query.get('city') === 'taoyuan') {
+    return <Suspense fallback={<p role="status">桃園 · Taoyuan</p>}>
+      <Taoyuan en={query.get('lang') === 'en'} />
+    </Suspense>;
+  }
+  return <CampusApp />;
+}
+
+function CampusApp() {
   const [link, setLink] = useState(() => readCampusLink(location.search));
   const [l, setL] = useState<L>(() => {
     const language = new URLSearchParams(location.search).get('lang') ?? navigator.language;
@@ -1294,6 +1306,9 @@ export function App() {
         <header className="bar">
           <div className="brand">中央大學 <span>NCU Twin</span></div>
           <div>
+            <a className="city-link" href={'/?city=taoyuan&lang=' + (l === 'en' ? 'en' : 'zh-Hant')}>
+              {l === 'en' ? 'Taoyuan' : '桃園'}
+            </a>
             <span className="clock">{clock.date} {clock.hm} TPE</span>
             <button className="lang" onClick={() => {
               const next = l === 'en' ? 'zh' : 'en';
