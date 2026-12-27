@@ -1,10 +1,11 @@
+import { version } from '../package.json';
 import { useEffect, useRef, useState } from 'react';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { setWorkerUrl, Map as CityMap, ScaleControl, NavigationControl, Marker, type StyleSpecification } from 'maplibre-gl';
 import { diagram } from './cityDiagram';
-import { isCampusLayersSnapshot } from './shared/snapshots';
+import { WalkPanel } from './WalkPanel';
 import type { GeoJSONSource } from 'maplibre-gl';
-import type { Position } from 'geojson';
+
 import './taoyuan.css';
 
 setWorkerUrl(workerUrl);
@@ -67,7 +68,7 @@ function cityStyle(en: boolean): StyleSpecification {
       { id: 'network-base', type: 'line', source: 'diagram',
         filter: ['==', ['get','band'], 0], paint: { 'line-width': 2, 'line-color': '#727c79' } },
       { id: 'depth', filter: ['>', ['get','band'], 0], type: 'line', source: 'diagram', layout: { 'line-cap': 'round' },
-        paint: { 'line-width': 4, 'line-color': ['match',['get','band'],1,bands[0],2,bands[1],bands[2]] } },
+        paint: { 'line-width': ['match',['get','band'],4,7,3], 'line-color': ['match',['get','band'],1,bands[0],2,bands[1],4,'#112f2c',bands[2]] } },
       { id: 'names', type: 'symbol', source: 'ground', 'source-layer': 'place',
         layout: { 'text-field': ['coalesce', ['get', en ? 'name:en' : 'name:zh'], ['get', 'name']],
           'text-font': ['Noto Sans Regular'], 'text-size': 14 },
@@ -121,7 +122,7 @@ export default function Taoyuan({ en }: { en: boolean }) {
       ['blocks', mode === 0 || figure], ['height', mode === 2], ['land', !figure && mode !== 1],
       ['water', !figure && mode !== 1], ['names', !figure], ['parks', mode === 4],
       ['districts', lynch], ['paths', lynch], ['edges', lynch], ['nodes', lynch],
-      ['landmarks', lynch], ['network-base', mode === 7], ['depth', network]] as const) {
+      ['landmarks', lynch], ['network-base', false], ['depth', network]] as const) {
       city.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none');
     }
     const pitch = mode === 2 ? 52 : 0;
@@ -129,33 +130,22 @@ export default function Taoyuan({ en }: { en: boolean }) {
     city.setMinZoom(figure ? 13 : 9);
     if (figure && city.getZoom() < 14) city.jumpTo({ zoom: 14 });
     if (!network) return;
-    const walk = mode === 7;
-    if (walk && (!city.getBounds().contains(places[2][2]) || city.getZoom() < 14)) city.jumpTo({ center: places[2][2], zoom: 15 });
-    else if (city.getZoom() < 14) city.jumpTo({ zoom: 14 });
     const source = city.getSource('diagram') as GeoJSONSource;
-    const controller = new AbortController();
-    let campus: Position[][] = [];
+    if (mode === 7) { city.setMinZoom(12); return; }
+    if (city.getZoom() < 14) city.jumpTo({ zoom: 14 });
     source.setData({ type: 'FeatureCollection', features: [] });
     setVisibleBands([]);
-    if (walk) setMessage(en ? 'Loading paths…' : '讀取步道中…');
-    let origin = walk ? places[2][2] : city.getCenter().toArray();
+    let origin = city.getCenter().toArray();
     const marker = document.createElement('span');
     marker.className = 'city-origin';
     const pin = new Marker({ element: marker });
     const draw = () => {
-      if (walk && !campus.length) return;
-      const paths = walk ? campus : city.querySourceFeatures('ground', { sourceLayer: 'transportation' })
+      const paths = city.querySourceFeatures('ground', { sourceLayer: 'transportation' })
         .filter(f => !['rail','motorway','ferry','aerialway'].includes(f.properties.class))
         .flatMap(f => f.geometry.type === 'LineString' ? [f.geometry.coordinates] :
           f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : []);
-      const result = diagram(paths, origin, walk);
+      const result = diagram(paths, origin, false);
       setVisibleBands([...new Set(result.lines.features.map(f => f.properties!.band))]);
-      if (walk) {
-        for (const coordinates of campus) {
-          result.lines.features.push({ type: 'Feature', properties: { band: 0 },
-            geometry: { type: 'LineString', coordinates } });
-        }
-      }
       source.setData(result.lines);
       if (result.start) {
         pin.setLngLat(result.start).addTo(city);
@@ -170,28 +160,20 @@ export default function Taoyuan({ en }: { en: boolean }) {
       draw();
     };
     city.on('click', select);
-    if (walk) {
-      fetch('/data/campus-layers.json', { signal: controller.signal }).then(r => r.json()).then(data => {
-        if (!isCampusLayersSnapshot(data)) throw Error('Invalid paths');
-        campus = data.paths.features.map(f => f.geometry.coordinates);
-        draw();
-      }).catch(() => { if (!controller.signal.aborted) setMessage(en ? 'Paths unavailable' : '步道無法載入'); });
-    } else {
-      city.on('moveend', draw);
-      city.once('idle', draw);
-      draw();
-    }
+    city.on('moveend', draw);
+    city.once('idle', draw);
+    draw();
     return () => {
-      controller.abort();
       city.off('click', select);
       city.off('moveend', draw);
       city.off('idle', draw);
       pin.remove();
     };
   }, [mode, ready, en]);
-  return <main className="city-view" data-analysis={mode >= 3}>
+  return <main className="city-view" data-analysis={mode >= 3} data-walking={mode === 7}>
     <header>
       <a href={'/?view=2&lens=twin&lang=' + (en ? 'en' : 'zh-Hant')}>{en ? '← Campus' : '← 校園'}</a>
+      <small className="release-version">v{version}</small>
       <select aria-label={en ? 'Go to' : '前往'} defaultValue="0" onChange={event => {
         const place = places[Number(event.target.value)];
         map.current?.jumpTo({ center: place[2], zoom: place[3] });
@@ -202,17 +184,17 @@ export default function Taoyuan({ en }: { en: boolean }) {
       </div>
     </header>
     <div className="city-canvas" ref={container} />
+    {mode === 7 && ready && map.current && <WalkPanel map={map.current} en={en} />}
     <footer>
       {error && <span role="status">{en ? 'Some map data unavailable' : '部分地圖資料無法載入'} </span>}
       {mode === 3 && (en ? 'Building footprints · ' : '建物輪廓 · ')}
       {mode === 4 && (en ? 'Land cover · Dark green parks · ' : '地表覆蓋 · 深綠為公園 · ')}
       {mode === 6 && (en ? 'Routes · Dashed rail and highways · Transit nodes · Land use · Named landmarks · ' : '路網 · 虛線鐵道與高速公路 · 轉運節點 · 土地使用 · 地標 · ')}
-      {(mode === 5 || mode === 7) && <>
-        <span>{mode === 7 ? (en ? 'NCU · 15 min model · Partial paths · 25 Nov 2026 · 1.25 m/s' : '校園15分鐘步行模型 · 路網不完整 · 2026/11/25 · 1.25公尺/秒') :
-          (en ? 'Visible street graph · Segment steps' : '可見街道 · 路段深度')}</span>
+      {mode === 5 && <>
+        <span>{en ? 'Visible street graph · Segment steps' : '可見街道 · 路段深度'}</span>
         <span className="city-bands">{bands.map((color, index) => visibleBands.includes(index + 1) && <span key={color}>
-          <i style={{ background: color }}/>{mode === 7 ? ['0–5','5–10','10–15'][index] : ['1–3','4–6','7–12'][index]}
-        </span>)}{mode === 7 && visibleBands.length ? (en ? 'min' : '分') : ''}</span>
+          <i style={{ background: color }}/>{['1–3','4–6','7–12'][index]}
+        </span>)}</span>
         {' '}<span role="status">{message || (en ? 'Tap a new origin' : '點選新起點')} · </span>
       </>}
       {mode === 2 && (en ? 'Estimated heights · Zoom to buildings · ' : '估計高度 · 放大查看建物 · ')}

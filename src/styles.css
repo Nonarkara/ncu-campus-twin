@@ -380,8 +380,9 @@ details.cat[open] summary::after { content: '⌄'; }
 .search.find { display: block; width: 100%; margin-top: 8px; border-bottom: 1px solid var(--line-hi); }
 .directory-source { margin-top: 12px; }
 .tabs { flex-wrap: wrap; }
-.bar .brand { min-width: 4em; }
+.bar .brand { min-width: 4em; white-space: nowrap; }
 .bar .brand span { display: inline-block; }
+.release-version { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 400; }
 .bar > div:last-child { display: flex; align-items: center; justify-content: end; min-width: 0; }
 .bar .city-link {
   display: inline-flex;
@@ -391,7 +392,12 @@ details.cat[open] summary::after { content: '⌄'; }
   font-size: var(--t-micro);
   color: inherit;
 }
-@media (max-width: 600px) { .bar .clock { display: none; } }
+@media (max-width: 1200px) { .bar .clock { display: none; } }
+@media (min-width: 900px) and (max-width: 1200px) {
+  .bar .brand span { display: none; }
+  .bar .lang, .bar .city-link { white-space: nowrap; }
+  .bar .city-link { padding-inline: 3px; }
+}
 .bar .clock { line-height: 1.2; text-align: right; }
 .tomap, .map-return { text-decoration: underline; text-underline-offset: 0.2em; }
 @media (max-width: 899px) {
@@ -437,7 +443,7 @@ details.cat[open] summary::after { content: '⌄'; }
 }
 
 /* audit 2026-12-09 */
-@media (max-width: 359px) { .bar .brand span { display: none; } }   /* 320 px: brand and EN/中 each wrapped */
+@media (max-width: 480px) { .bar .brand span { display: none; } }   /* 320 px: brand and EN/中 each wrapped */
 p.map-loading { position: absolute; left: 12px; bottom: 12px; margin: 0; font-size: var(--t-micro); color: var(--dim); pointer-events: none; }
 
 /* Tablet / medium single-column band (560–899 px): prevent 788 px stretched rows and oversized SVG charts (MSH-02 / MSH-03). */
