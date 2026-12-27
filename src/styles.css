@@ -393,6 +393,11 @@ details.cat[open] summary::after { content: '⌄'; }
   color: inherit;
 }
 @media (max-width: 1200px) { .bar .clock { display: none; } }
+@media (min-width: 900px) and (max-width: 1200px) {
+  .bar .brand span { display: none; }
+  .bar .lang, .bar .city-link { white-space: nowrap; }
+  .bar .city-link { padding-inline: 3px; }
+}
 .bar .clock { line-height: 1.2; text-align: right; }
 .tomap, .map-return { text-decoration: underline; text-underline-offset: 0.2em; }
 @media (max-width: 899px) {
