@@ -25,7 +25,7 @@ POI = {
     "shop": {"supermarket", "mall", "department_store", "convenience"},
     "highway": {"bus_stop"},
     "office": {"government"},
-    "public_transport": {"platform", "station", "stop_position"},
+    "public_transport": {"platform", "station"},
     "railway": {"station", "halt", "subway_entrance", "tram_stop", "platform"},
     "entrance": {"yes", "main", "entrance"},
 }
@@ -69,7 +69,7 @@ def named(tags):
         return None
     for key, values in POI.items():
         if tags.get(key) in values:
-            result = {"name": name, "kind": tags.get(key)}
+            result = {"name": name, "kind": "entrance" if key == "entrance" else tags.get(key)}
             if tags.get("name:en"):
                 result["name_en"] = tags.get("name:en")
             return result
@@ -134,6 +134,8 @@ class Graph:
             self.places.append((item.id, {"id": f"node/{item.id}", "coord": [x, y], **place}))
 
     def place(self, tags):
+        if tags.get("public_transport") == "stop_position":
+            return None
         place = named(tags)
         if place is not None:
             return place
@@ -198,10 +200,13 @@ class Graph:
                 if ref in self.entrances:
                     place.update(entrance=self.ids[ref], entranceId=f"node/{ref}")
             if self.districts:
-                district = next((i for i, area in enumerate(self.districts) if shapely.contains_xy(area, *place["coord"])), None)
-                if district is None:
+                codes = [f"68000{i+1:02d}0" for i, area in enumerate(self.districts)
+                         if shapely.contains_xy(area, *place["coord"])]
+                if not codes:
                     continue
-                place["districtCode"] = f"68000{district+1:02d}0"
+                place["districtCode"] = codes[0] if len(codes) == 1 else "unknown"
+                if len(codes) > 1:
+                    place["districtAmbiguous"] = codes
             yield place
 
 
@@ -219,7 +224,7 @@ def write_array(stream, rows):
     stream.write("]")
 
 
-def export(graph, path, metadata):
+def export(graph, path, metadata, destinations):
     nodes = graph.coords
     edges = graph.edges
     with path.open("x", encoding="utf-8", buffering=1024 * 1024) as stream:
@@ -230,7 +235,7 @@ def export(graph, path, metadata):
         stream.write(',"edges":')
         write_array(stream, (f"[{edges[i]},{edges[i+1]},{edges[i+2]/100}]" for i in range(0, len(edges), 3)))
         stream.write(',"destinations":')
-        json.dump(list(graph.destinations()), stream, ensure_ascii=False, separators=(",", ":"))
+        json.dump(destinations, stream, ensure_ascii=False, separators=(",", ":"))
         stream.write("}")
 
 
@@ -284,8 +289,16 @@ def main():
         "highwaySegments": dict(graph.stats),
         "method": "Shared OSM node IDs only. Undirected links, local metric lengths in metres. No inferred entrance or step-free access.",
     }
-    export(graph, args.output, source)
-    print("Coverage", by_district, "destinations", sum(1 for _ in graph.destinations()), flush=True)
+    destinations = list(graph.destinations())
+    if args.official:
+        from match_official import match
+        if source["districtsSha256"] != official["boundarySha256"]:
+            raise ValueError("Boundary mismatch")
+        stats = match({"destinations": destinations}, official)
+        stats.update(sourceSha256=digest(args.official), attribution=official["attribution"])
+        source["officialMatching"] = stats
+    export(graph, args.output, source, destinations)
+    print("Coverage", by_district, "destinations", len(destinations), flush=True)
 
 
 if __name__ == "__main__":
