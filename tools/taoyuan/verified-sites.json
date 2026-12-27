@@ -1,0 +1,203 @@
+{
+  "source": {
+    "osm": "https://download.geofabrik.de/asia/taiwan.html",
+    "asOf": "2026-12-26T21:21:21Z",
+    "pbfSha256": "068a5486f92d8ddd89cbd2ccfcaa9825451f0170bd0b893fd06d38c5197e1e45",
+    "graphSha256": "144d7915918bb6726bd89fefd29070ba67fbdffe9147e6ebb692b669fffb3d93",
+    "districtSha256": "391a4856b0bf9d9fd5f18773d4315181e9adb8e22617a525053c901b976957a9",
+    "municipalSha256": "b7d98f6f817129f57e712f35f5e385c28ac085386c9eb55af8e5dc7c2fabf2af",
+    "blockedSha256": "8f30523258cfbbc30c3670e2447cdda59802ff86ab2bf07acb3580e11fbb6343",
+    "license": "ODbL-1.0",
+    "attribution": "© OpenStreetMap contributors"
+  },
+  "policy": "Mapped outdoor landmarks and trail junctions only. Routes use existing OSM nodes and edges. Names of junctions describe the mapped trails. No verified venue entrance or step-free access claim.",
+  "sites": [
+    {
+      "id": "node/7222842669",
+      "node": 272438,
+      "coord": [
+        121.2067572,
+        24.9295142
+      ],
+      "name": "老街溪河濱步道終點",
+      "kind": "trailhead",
+      "districtCode": "68000100",
+      "url": "https://www.openstreetmap.org/node/7222842669",
+      "sourceTags": {
+        "highway": "trailhead",
+        "name": "老街溪河濱步道終點"
+      },
+      "name_en": "Laojie River riverside trail end",
+      "ways": [
+        "way/773798417",
+        "way/773798420"
+      ],
+      "approaches": [
+        {
+          "origin": 320044,
+          "meters": 91.73,
+          "route": [
+            320044,
+            58962,
+            272452,
+            272449,
+            272450,
+            272451,
+            272438
+          ]
+        },
+        {
+          "origin": 272440,
+          "meters": 91.77,
+          "route": [
+            272440,
+            272441,
+            272426,
+            272427,
+            272437,
+            272438
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node/8468837045",
+      "node": 122129,
+      "coord": [
+        121.1069011,
+        24.9716003
+      ],
+      "name": "水巷步道・道路交會處",
+      "kind": "trail_junction",
+      "districtCode": "68000110",
+      "url": "https://www.openstreetmap.org/node/8468837045",
+      "sourceTags": {},
+      "name_en": "Shuixiang Trail junction",
+      "ways": [
+        "way/366435576",
+        "way/911972957",
+        "way/1093422542"
+      ],
+      "approaches": [
+        {
+          "origin": 122199,
+          "meters": 98.42,
+          "route": [
+            122199,
+            122129
+          ]
+        },
+        {
+          "origin": 418265,
+          "meters": 97.37,
+          "route": [
+            418265,
+            418266,
+            418267,
+            418268,
+            122129
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node/6330208309",
+      "node": 243924,
+      "coord": [
+        121.0770009,
+        25.0410525
+      ],
+      "name": "濱海自然步道・步道交會處",
+      "kind": "trail_junction",
+      "districtCode": "68000120",
+      "url": "https://www.openstreetmap.org/node/6330208309",
+      "sourceTags": {},
+      "name_en": "Coastal Nature Trail junction",
+      "ways": [
+        "way/675935782",
+        "way/987281842",
+        "way/987281843"
+      ],
+      "approaches": [
+        {
+          "origin": 327686,
+          "meters": 88.75,
+          "route": [
+            327686,
+            327685,
+            327684,
+            327683,
+            327682,
+            327681,
+            327680,
+            327679,
+            327678,
+            243924
+          ]
+        },
+        {
+          "origin": 243912,
+          "meters": 99.4,
+          "route": [
+            243912,
+            243913,
+            243914,
+            243915,
+            327703,
+            243920,
+            327702,
+            327701,
+            327700,
+            327699,
+            243924
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node/3348424469",
+      "node": 16170,
+      "coord": [
+        121.2088072,
+        24.8614652
+      ],
+      "name": "光雕吊橋・步道交會處",
+      "kind": "trail_junction",
+      "districtCode": "68000090",
+      "url": "https://www.openstreetmap.org/node/3348424469",
+      "sourceTags": {},
+      "name_en": "Light Sculpture Suspension Bridge trail junction",
+      "ways": [
+        "way/168202379",
+        "way/365668629"
+      ],
+      "approaches": [
+        {
+          "origin": 16172,
+          "meters": 180.41,
+          "route": [
+            16172,
+            16171,
+            16170
+          ]
+        },
+        {
+          "origin": 120505,
+          "meters": 199.07,
+          "route": [
+            120505,
+            120506,
+            120507,
+            120508,
+            120509,
+            120510,
+            120511,
+            120512,
+            16170
+          ]
+        }
+      ],
+      "corridorSource": "https://travel.tycg.gov.tw/zh-tw/Travel/Attraction/2318"
+    }
+  ]
+}
