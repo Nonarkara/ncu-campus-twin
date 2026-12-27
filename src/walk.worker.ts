@@ -1,7 +1,7 @@
 import { solveWalk } from './taoyuanWalk';
 
 type Graph = Parameters<typeof solveWalk>[0];
-type Position = [number, number];
+type Position = Parameters<typeof solveWalk>[1];
 type Request = { id: number; origin: Position; target?: string; search?: string };
 let graph: Promise<Graph> | undefined;
 
@@ -21,7 +21,7 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
   try {
     const network = await (graph ??= load());
     const target = network.destinations.find(place => place.id === data.target);
-    const query = data.search?.trim().toLocaleLowerCase();
+    const query = data.search?.trim().toLocaleLowerCase().replace('國立中央大學','中央大學');
     if (query) {
       const matches = network.destinations.filter(p =>
         (p.name + ' ' + (p.name_en ?? '')).toLocaleLowerCase().includes(query)).slice(0, 20);
@@ -29,7 +29,7 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
       return;
     }
     const result = solveWalk(network, data.origin, 60, target);
-    self.postMessage({ id: data.id, result, date: (network as Graph & { meta?: { asOf?: string } }).meta?.asOf?.slice(0, 10) });
+    self.postMessage({ id: data.id, target: data.target, result, date: (network as Graph & { meta?: { asOf?: string } }).meta?.asOf?.slice(0, 10) });
   } catch {
     graph = undefined;
     self.postMessage({ id: data.id, error: true });

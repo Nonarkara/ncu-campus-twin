@@ -76,3 +76,9 @@
 }
 .walk-estimate { display: flex; align-items: center; gap: 8px; padding: 0 8px; }
 .walk-panel .walk-estimate input { width: 20px; }
+.walk-panel select { font-size: 16px; }
+.city-destination { background: #b71f57; border-radius: 50%; }
+.walk-panel .walk-suggest { font-size: 13px; text-decoration: underline; min-height: 32px; }
+@media (max-width: 760px) {
+  .city-view[data-walking=true]:has(.walk-panel[data-open=true]) .city-canvas { visibility: hidden; }
+}

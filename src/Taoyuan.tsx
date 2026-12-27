@@ -83,9 +83,11 @@ export default function Taoyuan({ en }: { en: boolean }) {
   const [mode, setMode] = useState(0);
   const [visibleBands, setVisibleBands] = useState<number[]>([]);
   const [message, setMessage] = useState('');
+  const [locationChange, setLocationChange] = useState(0);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
   useEffect(() => {
+    document.documentElement.lang = en ? 'en' : 'zh-Hant';
     let city: CityMap;
     try {
       city = new CityMap({ container: container.current!, style: cityStyle(en),
@@ -177,6 +179,7 @@ export default function Taoyuan({ en }: { en: boolean }) {
       <select aria-label={en ? 'Go to' : '前往'} defaultValue="0" onChange={event => {
         const place = places[Number(event.target.value)];
         map.current?.jumpTo({ center: place[2], zoom: place[3] });
+        setLocationChange(current => current + 1);
       }}>{places.map((place, index) => <option key={place[0]} value={index}>{place[en ? 0 : 1]}</option>)}</select>
       <div role="group" aria-label={en ? 'Map layer' : '圖層'}>
         {layers.map((label, index) => <button key={label[0]} disabled={!ready} aria-pressed={mode === index}
@@ -184,7 +187,7 @@ export default function Taoyuan({ en }: { en: boolean }) {
       </div>
     </header>
     <div className="city-canvas" ref={container} />
-    {mode === 7 && ready && map.current && <WalkPanel map={map.current} en={en} />}
+    {mode === 7 && ready && map.current && <WalkPanel key={locationChange} map={map.current} en={en} />}
     <footer>
       {error && <span role="status">{en ? 'Some map data unavailable' : '部分地圖資料無法載入'} </span>}
       {mode === 3 && (en ? 'Building footprints · ' : '建物輪廓 · ')}
