@@ -5,7 +5,7 @@ import type { FeatureCollection, LineString } from 'geojson';
 
 const limits = [15, 30, 60];
 const colors = ['#b71f57', '#099197', '#428455'];
-const labels: Record<string, string> = { transit:'交通', food:'餐飲', health:'醫療', education:'教育',
+const labels: Record<string, string> = { trailhead:'步道口', trail_junction:'步道交會點', artwork:'公共藝術', transit:'交通', food:'餐飲', health:'醫療', education:'教育',
   bus_stop:'公車站', bicycle_rental:'單車租借', convenience:'便利商店', supermarket:'超市', pharmacy:'藥局',
   clinic:'診所', government:'政府機關', attraction:'景點', place_of_worship:'宗教場所', information:'資訊站',
   post_office:'郵局', police:'警察機關', community_centre:'社區中心', station:'車站', platform:'月台',
@@ -174,6 +174,8 @@ export function WalkPanel({ map, en }: { map: CityMap; en: boolean }) {
       {selected && routeId === selected && !destination && !error && ' · ' + t('Route unavailable','無法計算路線')}
       {selected && routeId !== selected && !destination && !error && ' · ' + t('Planning route…','計算路線中…')}
       {destination && ' · ' + name(destination) + ' · ' + Math.ceil(destination.minutes) + t(' min','分')}
+      {destination?.id === 'node/6330208309' && ' · ' + t('Check lighthouse grounds access and hours','請確認燈塔園區入口與開放時間')}
+      {destination?.id === 'way/188179187' && ' · ' + t('Check market hours','請確認夜市營業時間')}
       {destination && destination.snap.gap > 0 && ' · ' + t('Estimated access','推估入口') + ' ' + Math.round(destination.snap.gap) + ' m'}
       {estimates && !destination && ' · ' + t('Estimated access','推估入口')}
       {' · 1.25 m/s · OSM '}{date}</small>
