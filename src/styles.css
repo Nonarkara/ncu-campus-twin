@@ -383,6 +383,15 @@ details.cat[open] summary::after { content: '⌄'; }
 .bar .brand { min-width: 4em; }
 .bar .brand span { display: inline-block; }
 .bar > div:last-child { display: flex; align-items: center; justify-content: end; min-width: 0; }
+.bar .city-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 6px;
+  font-size: var(--t-micro);
+  color: inherit;
+}
+@media (max-width: 600px) { .bar .clock { display: none; } }
 .bar .clock { line-height: 1.2; text-align: right; }
 .tomap, .map-return { text-decoration: underline; text-underline-offset: 0.2em; }
 @media (max-width: 899px) {
