@@ -1,3 +1,4 @@
+import { version } from '../package.json';
 import { AQI_MONITOR, readStationObservation, stationFeed, ZHONGLI_STATION } from './shared/station-aqi';
 import { initialAppearance, saveAppearance } from './shared/appearance';
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -901,7 +902,7 @@ const Taoyuan = lazy(() => import('./Taoyuan'));
 export function App() {
   const query = new URLSearchParams(location.search);
   if (query.get('city') === 'taoyuan') {
-    return <Suspense fallback={<p role="status">桃園 · Taoyuan</p>}>
+    return <Suspense fallback={<p role="status">桃園 · Taoyuan · v{version}</p>}>
       <Taoyuan en={query.get('lang') === 'en'} />
     </Suspense>;
   }
@@ -1304,7 +1305,7 @@ function CampusApp() {
     <div className="app">
       <div className="app-head">
         <header className="bar">
-          <div className="brand">中央大學 <span>NCU Twin</span></div>
+          <div className="brand">中央大學 <span>NCU Twin</span> <small className="release-version">v{version}</small></div>
           <div>
             <a className="city-link" href={'/?city=taoyuan&lang=' + (l === 'en' ? 'en' : 'zh-Hant')}>
               {l === 'en' ? 'Taoyuan' : '桃園'}

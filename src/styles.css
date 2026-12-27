@@ -382,6 +382,7 @@ details.cat[open] summary::after { content: '⌄'; }
 .tabs { flex-wrap: wrap; }
 .bar .brand { min-width: 4em; }
 .bar .brand span { display: inline-block; }
+.release-version { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 400; }
 .bar > div:last-child { display: flex; align-items: center; justify-content: end; min-width: 0; }
 .bar .city-link {
   display: inline-flex;
@@ -437,7 +438,7 @@ details.cat[open] summary::after { content: '⌄'; }
 }
 
 /* audit 2026-12-09 */
-@media (max-width: 359px) { .bar .brand span { display: none; } }   /* 320 px: brand and EN/中 each wrapped */
+@media (max-width: 420px) { .bar .brand span { display: none; } }   /* 320 px: brand and EN/中 each wrapped */
 p.map-loading { position: absolute; left: 12px; bottom: 12px; margin: 0; font-size: var(--t-micro); color: var(--dim); pointer-events: none; }
 
 /* Tablet / medium single-column band (560–899 px): prevent 788 px stretched rows and oversized SVG charts (MSH-02 / MSH-03). */
