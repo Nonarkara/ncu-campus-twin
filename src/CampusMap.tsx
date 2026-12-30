@@ -1,3 +1,4 @@
+import { Motion } from './Motion';
 import { useSnapshot } from './useSnapshot';
 import { isSurroundingsSnapshot, isZhongliBoundary, type TerrainWetnessSnapshot, type HillTerrainSnapshot } from './shared/snapshots';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -164,6 +165,7 @@ export function CampusMap({
   const [photo, setPhoto] = useState(false);
   const [showLabels, setShowLabels] = useState(true);
   const [hoverText, setHoverText] = useState<string | null>(null);
+  const [motion, setMotion] = useState(false);
   const [playing, setPlaying] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const simSeconds = useRef(0);
   const walkers = useMemo(() => twin.campusLayers ? makeWalkers(twin.campusLayers.paths) : [], [twin.campusLayers]);
@@ -909,9 +911,10 @@ export function CampusMap({
             {playing ? (l === 'en' ? 'Pause' : '暫停') : (l === 'en' ? 'Play' : '播放')}
           </button>
         )}
+        <button aria-pressed={motion} onClick={() => setMotion(value => !value)}>{l === 'en' ? 'Motion' : '動態'}</button>
         <button onClick={resetView} aria-label={l === 'en' ? 'Reset map view' : '重置地圖視角'}>{l === 'en' ? 'Reset' : '重置'}</button>
       </div>
-      <div className="legend">{legend}
+      <div className="legend">{motion && ready && campus && paintedCampus === campus && map.current ? <Motion map={map.current} en={l === 'en'} live={twin.live} /> : legend}
         {startupSlow && <div className="feed-notice">
           <span role="status">{l === 'en' ? 'Map is taking longer to load.' : '地圖載入時間較長。'}</span>
           <button onClick={() => {

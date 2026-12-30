@@ -1,3 +1,4 @@
+import { Motion } from './Motion';
 import { version } from '../package.json';
 import { useEffect, useRef, useState } from 'react';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
@@ -18,7 +19,7 @@ const places: [string, string, [number, number], number][] = [
   ['Daxi', '大溪', [121.287, 24.884], 13],
 ];
 const layers = [['Map', '地圖'], ['Aerial', '航照'], ['3D', '立體'],
-  ['Figure', '圖底'], ['Green', '綠地'], ['Syntax', '空間句法'], ['Lynch', '城市意象'], ['Paths', '步道']];
+  ['Footprints', '圖底'], ['Parks', '綠地'], ['Street depth', '空間句法'], ['City image', '城市意象'], ['Walk', '步行'], ['Motion', '動態']];
 const bands = ['#b71f57', '#099197', '#428455'];
 
 function cityStyle(en: boolean): StyleSpecification {
@@ -80,6 +81,7 @@ function cityStyle(en: boolean): StyleSpecification {
 export default function Taoyuan({ en }: { en: boolean }) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<CityMap | null>(null);
+  const layerBar = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState(0);
   const [visibleBands, setVisibleBands] = useState<number[]>([]);
   const [message, setMessage] = useState('');
@@ -87,16 +89,41 @@ export default function Taoyuan({ en }: { en: boolean }) {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
   useEffect(() => {
+    const bar = layerBar.current!;
+    const reveal = () => {
+      const button = bar.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+      if (button === bar.lastElementChild && button) {
+        const buttons = Array.from(bar.querySelectorAll('button'));
+        const first = buttons.find(item => button.offsetLeft + button.offsetWidth - item.offsetLeft <= bar.clientWidth);
+        if (first) {
+          bar.style.paddingRight = Math.max(0, bar.clientWidth - (button.offsetLeft + button.offsetWidth - first.offsetLeft)) + 'px';
+          bar.scrollLeft = first.offsetLeft - buttons[0].offsetLeft;
+          return;
+        }
+      }
+      bar.style.paddingRight = '';
+      button?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    };
+    const resize = new ResizeObserver(reveal);
+    resize.observe(bar);
+    reveal();
+    return () => resize.disconnect();
+  }, [mode]);
+  useEffect(() => {
     document.documentElement.lang = en ? 'en' : 'zh-Hant';
     let city: CityMap;
     try {
       city = new CityMap({ container: container.current!, style: cityStyle(en),
-        center: places[0][2], zoom: 10, minZoom: 9, maxZoom: 19, attributionControl: false });
+        center: places[0][2], zoom: 10, minZoom: 9, maxZoom: 19, attributionControl: false,
+        locale: en ? undefined : { 'NavigationControl.ZoomIn': '放大', 'NavigationControl.ZoomOut': '縮小',
+          'ScaleControl.Meters': '公尺', 'ScaleControl.Kilometers': '公里' } });
     } catch {
       setError(true);
       return;
     }
     map.current = city;
+    const canvas = city.getCanvas();
+    canvas.setAttribute('aria-label', en ? 'Taoyuan map' : '桃園地圖');
     const size = new ResizeObserver(() => city.resize());
     size.observe(container.current!);
     city.addControl(new NavigationControl({ showCompass: false }), 'top-right');
@@ -113,7 +140,12 @@ export default function Taoyuan({ en }: { en: boolean }) {
   useEffect(() => {
     const city = map.current;
     if (!city || !ready) return;
+    const canvas = city.getCanvas();
     const network = mode === 5 || mode === 7;
+    canvas.setAttribute('aria-label', network
+      ? (en ? 'Taoyuan map. Arrows pan, plus and minus zoom, Enter sets the origin at the center.'
+        : '桃園地圖。方向鍵移動，加減鍵縮放，按 Enter 設定地圖中心為起點。')
+      : (en ? 'Taoyuan map' : '桃園地圖'));
     const figure = mode === 3;
     const lynch = mode === 6;
     setMessage('');
@@ -121,7 +153,7 @@ export default function Taoyuan({ en }: { en: boolean }) {
     city.setPaintProperty('blocks', 'fill-color', figure ? '#112f2c' : '#c8c5bc');
     city.setPaintProperty('land', 'fill-color', mode === 4 ? '#96d1aa' : '#c4d8b8');
     for (const [id, show] of [['photo', mode === 1], ['streets', !figure && mode !== 1 && !lynch],
-      ['blocks', mode === 0 || figure], ['height', mode === 2], ['land', !figure && mode !== 1],
+      ['blocks', mode === 0 || mode === 8 || figure], ['height', mode === 2], ['land', !figure && mode !== 1],
       ['water', !figure && mode !== 1], ['names', !figure], ['parks', mode === 4],
       ['districts', lynch], ['paths', lynch], ['edges', lynch], ['nodes', lynch],
       ['landmarks', lynch], ['network-base', false], ['depth', network]] as const) {
@@ -161,11 +193,19 @@ export default function Taoyuan({ en }: { en: boolean }) {
       origin = event.lngLat.toArray();
       draw();
     };
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter' || event.repeat) return;
+      event.preventDefault();
+      origin = city.getCenter().toArray();
+      draw();
+    };
+    canvas.addEventListener('keydown', keyboard);
     city.on('click', select);
     city.on('moveend', draw);
     city.once('idle', draw);
     draw();
     return () => {
+      canvas.removeEventListener('keydown', keyboard);
       city.off('click', select);
       city.off('moveend', draw);
       city.off('idle', draw);
@@ -174,21 +214,36 @@ export default function Taoyuan({ en }: { en: boolean }) {
   }, [mode, ready, en]);
   return <main className="city-view" data-analysis={mode >= 3} data-walking={mode === 7}>
     <header>
+      <h1 className="city-title">{en ? 'Taoyuan' : '桃園市'}</h1>
       <a href={'/?view=2&lens=twin&lang=' + (en ? 'en' : 'zh-Hant')}>{en ? '← Campus' : '← 校園'}</a>
       <small className="release-version">v{version}</small>
-      <select aria-label={en ? 'Go to' : '前往'} defaultValue="0" onChange={event => {
+      <select disabled={!ready} aria-label={en ? 'Go to' : '前往'} defaultValue="0" onChange={event => {
         const place = places[Number(event.target.value)];
         map.current?.jumpTo({ center: place[2], zoom: place[3] });
         setLocationChange(current => current + 1);
       }}>{places.map((place, index) => <option key={place[0]} value={index}>{place[en ? 0 : 1]}</option>)}</select>
-      <div role="group" aria-label={en ? 'Map layer' : '圖層'}>
+      <div ref={layerBar} className="city-layers" role="toolbar" aria-label={en ? 'Map layer' : '圖層'}
+        onKeyDown={event => {
+          const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+          if (!keys.includes(event.key)) return;
+          event.preventDefault();
+          const last = layers.length - 1;
+          const next = event.key === 'Home' ? 0 : event.key === 'End' ? last :
+            (mode + (event.key === 'ArrowRight' ? 1 : last)) % layers.length;
+          event.currentTarget.querySelectorAll('button')[next].focus();
+          setMode(next);
+        }}>
         {layers.map((label, index) => <button key={label[0]} disabled={!ready} aria-pressed={mode === index}
+          tabIndex={mode === index ? 0 : -1} onFocus={event =>
+            event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })}
           onClick={() => setMode(index)}>{label[en ? 0 : 1]}</button>)}
       </div>
     </header>
     <div className="city-canvas" ref={container} />
     {mode === 7 && ready && map.current && <WalkPanel key={locationChange} map={map.current} en={en} />}
     <footer>
+      {mode === 8 && ready && map.current && <Motion map={map.current} en={en} city />}
+      {!ready && !error && <span role="status">{en ? 'Loading map…' : '載入地圖中…'} </span>}
       {error && <span role="status">{en ? 'Some map data unavailable' : '部分地圖資料無法載入'} </span>}
       {mode === 3 && (en ? 'Building footprints · ' : '建物輪廓 · ')}
       {mode === 4 && (en ? 'Land cover · Dark green parks · ' : '地表覆蓋 · 深綠為公園 · ')}

@@ -915,7 +915,7 @@ function CampusApp() {
     const language = new URLSearchParams(location.search).get('lang') ?? navigator.language;
     return language.startsWith('zh') ? 'zh' : 'en';
   });
-  const [lens, setLens] = useState<Lens>(() => link?.kind === 'destination' ? 'find' : link?.kind === 'field' ? 'twin' : 'today');
+  const [lens, setLens] = useState<Lens>(() => link?.kind === 'destination' ? 'find' : link?.kind === 'field' || new URLSearchParams(location.search).get('lens') === 'twin' ? 'twin' : 'today');
   const exitLink = (next: Lens) => {
     if (link) {
       history.pushState({ campusLens: next }, '', campusLinkUrl(null, l));
